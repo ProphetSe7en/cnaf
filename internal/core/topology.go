@@ -81,11 +81,16 @@ func parseTime(s string) time.Time {
 
 // Topology works out, for each master, which containers use its network and
 // whether they are in its current one. It reads Docker only.
-func Topology(ctx context.Context, d *docker.Client, masters []string, templates string) ([]MasterView, error) {
+//
+// Cut off is the list of containers whose network container is gone and
+// that no master claims: no template names a master. CNAF cannot repair
+// them, but they are shown, so they do not silently drop off the page.
+func Topology(ctx context.Context, d *docker.Client, masters []string, templates string) (views []MasterView, cutOff []DependentView, err error) {
 	all, err := d.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	claimed := map[string]bool{}
 	byID := map[string]bool{}
 	byName := map[string]bool{}
 	for _, c := range all {
@@ -97,7 +102,7 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 		isMaster[m] = true
 	}
 
-	views := make([]MasterView, 0, len(masters))
+	views = make([]MasterView, 0, len(masters))
 	for _, m := range masters {
 		v := MasterView{Name: m, Dependents: []DependentView{}}
 		md, err := d.Inspect(ctx, m)
@@ -108,7 +113,7 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		v.Found = true
 		v.ID = md.ID[:12]
@@ -163,7 +168,7 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 					continue
 				}
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				if parseTime(dd.State.StartedAt).After(masterStart) {
 					dv.Status = StatusOK
@@ -173,13 +178,40 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 				}
 			}
 			v.Dependents = append(v.Dependents, dv)
+			claimed[name] = true
 		}
 		sort.Slice(v.Dependents, func(i, j int) bool {
 			return strings.ToLower(v.Dependents[i].Name) < strings.ToLower(v.Dependents[j].Name)
 		})
 		views = append(views, v)
 	}
-	return views, nil
+
+	for _, c := range all {
+		name := c.Name()
+		mode := c.HostConfig.NetworkMode
+		if claimed[name] || isMaster[name] || !strings.HasPrefix(mode, "container:") || strings.HasSuffix(name, "-cnaf-old") {
+			continue
+		}
+		target := strings.TrimPrefix(mode, "container:")
+		if byID[target] || byName[target] || idPrefixExists(all, target) {
+			continue
+		}
+		cutOff = append(cutOff, DependentView{
+			Name:     name,
+			State:    c.State,
+			Status:   StatusStale,
+			Reason:   "its network container no longer exists",
+			Template: hasTemplate(templates, name),
+			Compose:  c.Labels["com.docker.compose.project"],
+		})
+	}
+	sort.Slice(cutOff, func(i, j int) bool {
+		return strings.ToLower(cutOff[i].Name) < strings.ToLower(cutOff[j].Name)
+	})
+	if cutOff == nil {
+		cutOff = []DependentView{}
+	}
+	return views, cutOff, nil
 }
 
 func idPrefixExists(all []docker.ContainerSummary, p string) bool {

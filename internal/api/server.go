@@ -115,7 +115,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	st, err := core.ReadEngineState(s.Paths.State)
 	if errors.Is(err, os.ErrNotExist) {
-		writeJSON(w, http.StatusOK, map[string]any{"version": Version, "engine": nil, "masters": []any{}})
+		writeJSON(w, http.StatusOK, map[string]any{"version": Version, "engine": nil, "masters": []any{}, "cutOff": []any{}})
 		return
 	}
 	if err != nil {
@@ -125,7 +125,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	masters, err := core.Topology(ctx, s.Docker, st.Masters, s.Paths.Templates)
+	masters, cutOff, err := core.Topology(ctx, s.Docker, st.Masters, s.Paths.Templates)
 	if err != nil {
 		log.Printf("state: topology: %v", err)
 		writeError(w, http.StatusBadGateway, "could not read containers from Docker")
@@ -135,6 +135,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"version": Version,
 		"engine":  st,
 		"masters": masters,
+		"cutOff":  cutOff,
 	})
 }
 
