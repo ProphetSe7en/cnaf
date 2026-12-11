@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"cnaf/internal/core"
+	"cnaf/internal/docker"
 )
 
 // maxStreamClients bounds open live streams. A homelab UI has a handful;
@@ -24,7 +27,7 @@ const streamWriteTimeout = 15 * time.Second
 
 // message is one server-sent event.
 type message struct {
-	kind string // "event" or "log"
+	kind string // "event", "log" or "docker"
 	data []byte // JSON
 }
 
@@ -65,6 +68,57 @@ func NewHub(ctx context.Context, events, logFile string) *Hub {
 		}
 	}()
 	return h
+}
+
+// FollowDocker tells open pages when a container starts, stops or changes,
+// so the overview updates within a second instead of on its next poll.
+// Changes are coalesced: a recreate pass sends a burst of events and the
+// page only needs to know that something moved.
+func (h *Hub) FollowDocker(ctx context.Context, d *docker.Client) {
+	var pending atomic.Bool
+	go func() {
+		t := time.NewTicker(300 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if pending.Swap(false) {
+					h.broadcast(message{"docker", []byte("{}")})
+				}
+			}
+		}
+	}()
+	go func() {
+		wait := time.Second
+		failed := false
+		for ctx.Err() == nil {
+			start := time.Now()
+			err := d.Events(ctx, func() { pending.Store(true) })
+			if ctx.Err() != nil {
+				return
+			}
+			if time.Since(start) > time.Minute {
+				wait = time.Second
+				failed = false
+			}
+			if !failed {
+				log.Printf("lost Docker's event stream (%v); the overview falls back to polling until it is back", err)
+				failed = true
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if wait < 30*time.Second {
+				wait *= 2
+			}
+			// Anything may have changed while the stream was down.
+			pending.Store(true)
+		}
+	}()
 }
 
 func (h *Hub) broadcast(m message) {

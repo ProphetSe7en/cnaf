@@ -31,6 +31,7 @@ func TestOnlyGetInPackage(t *testing.T) {
 func TestAllowedPaths(t *testing.T) {
 	allowed := []string{
 		"/_ping",
+		"/events",
 		"/containers/json",
 		"/containers/vpn-gateway/json",
 		"/containers/0123456789ab/json",
@@ -56,6 +57,7 @@ func TestAllowedPaths(t *testing.T) {
 		"/images/create",
 		"/volumes",
 		"/info",
+		"/events/x",
 		"/containers/json/x",
 		"",
 	}

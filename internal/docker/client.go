@@ -9,6 +9,8 @@
 package docker
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +28,8 @@ const DefaultSocket = "/var/run/docker.sock"
 
 // Client is a read-only Docker API client.
 type Client struct {
-	http *http.Client
+	http   *http.Client
+	stream *http.Client // no overall timeout, for /events
 }
 
 // New returns a client for the Docker socket at path.
@@ -44,7 +47,10 @@ func New(path string) *Client {
 		DisableCompression:  true,
 		TLSHandshakeTimeout: 0,
 	}
-	return &Client{http: &http.Client{Transport: tr, Timeout: 15 * time.Second}}
+	return &Client{
+		http:   &http.Client{Transport: tr, Timeout: 15 * time.Second},
+		stream: &http.Client{Transport: tr},
+	}
 }
 
 // allowedPath lists the only Docker API paths the UI may request. Keep this
@@ -52,6 +58,7 @@ func New(path string) *Client {
 // method appears in this package.
 var allowedPath = []*regexp.Regexp{
 	regexp.MustCompile(`^/_ping$`),
+	regexp.MustCompile(`^/events$`),
 	regexp.MustCompile(`^/containers/json$`),
 	regexp.MustCompile(`^/containers/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/json$`),
 }
@@ -172,4 +179,43 @@ func (c *Client) Inspect(ctx context.Context, nameOrID string) (*ContainerDetail
 		return nil, err
 	}
 	return &out, nil
+}
+
+// containerEvents are the Docker events that change what the overview shows.
+var containerEvents = []string{"create", "start", "stop", "die", "destroy", "rename", "pause", "unpause", "health_status"}
+
+// Events follows Docker's container events and calls changed for each one,
+// until ctx ends or the connection drops. It returns the reason it stopped.
+func (c *Client) Events(ctx context.Context, changed func()) error {
+	filters, _ := json.Marshal(map[string][]string{"type": {"container"}, "event": containerEvents})
+	u := url.URL{Scheme: "http", Host: "docker", Path: "/events", RawQuery: url.Values{"filters": {string(filters)}}.Encode()}
+	if !isAllowed(u.Path) {
+		return ErrNotAllowed
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.stream.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("docker: /events answered %d", resp.StatusCode)
+	}
+	// Only that something happened matters; the overview reads the new
+	// state itself. Docker writes one JSON object per line; a line over
+	// 1 MiB ends the stream instead of growing the buffer.
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 0, 4096), 1<<20)
+	for sc.Scan() {
+		if len(bytes.TrimSpace(sc.Bytes())) > 0 {
+			changed()
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return io.EOF
 }

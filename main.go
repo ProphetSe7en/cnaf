@@ -54,11 +54,13 @@ func main() {
 	}
 
 	paths := core.DefaultPaths()
+	hub := api.NewHub(ctx, paths.Events, paths.Log)
+	hub.FollowDocker(ctx, d)
 	srv := &api.Server{
 		Docker:       d,
 		Paths:        paths,
 		Auth:         api.InitAuth(core.UIConfigPath),
-		Hub:          api.NewHub(ctx, paths.Events, paths.Log),
+		Hub:          hub,
 		SettingsPath: core.SettingsFile,
 		ReloadFlag:   core.ReloadFlag,
 		UIConfigPath: core.UIConfigPath,

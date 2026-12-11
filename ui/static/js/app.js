@@ -98,6 +98,8 @@ const app = {
   state: null,   // /api/state
   passes: [],    // /api/activity
   openPasses: new Set(),
+  ovFilter: 'all',  // overview tile filter
+  ovSelected: '',   // key of the open box on the overview map
   logLines: [],
   security: null,
 };
@@ -176,10 +178,89 @@ function depNote(d, m, settings) {
 
 function capital(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
+// Overview filters, chosen with the summary tiles.
+const OV_FILTERS = {
+  all: () => true,
+  ok: d => d.status === 'ok',
+  stopped: d => d.status === 'stopped',
+  attention: d => d.status === 'stale',
+};
+
+function depDot(d) {
+  return d.status === 'ok' ? 'ok' : d.status === 'stale' ? 'warn' : '';
+}
+
+function depSub(d) {
+  if (d.status === 'ok') return 'running';
+  if (d.status === 'stale') return d.state === 'running' ? 'running, no network' : `${d.state}, no network`;
+  return d.state || 'stopped';
+}
+
+// node is one box on the map. key identifies it across re-renders, so the
+// open detail and the keyboard focus survive a live update.
+function node(key, dot, name, sub, extraClass) {
+  const open = app.ovSelected === key;
+  return el('button', {
+    type: 'button',
+    class: `node ${dot || 'stopped'}${extraClass ? ' ' + extraClass : ''}`,
+    'data-key': key,
+    'aria-expanded': String(open),
+    onclick: () => { app.ovSelected = open ? '' : key; renderOverview(); },
+  },
+  el('span', { class: `dot ${dot}` }),
+  el('span', { class: 'node-text' },
+    el('span', { class: 'node-name', text: name }),
+    el('span', { class: 'node-sub', text: sub })));
+}
+
+function masterDetail(m) {
+  const line = masterLine(m);
+  const rows = [el('div', { class: 'detail-title' }, el('span', { class: `dot ${line.dot}` }), m.name, el('span', { class: 'badge info', text: 'Master' }))];
+  rows.push(el('p', { text: capital(line.text) + (line.text.endsWith('.') ? '' : '.') }));
+  if (m.found) {
+    rows.push(el('p', { class: 'muted', text: `Container id ${m.id}. ${m.dependents.length} ${m.dependents.length === 1 ? 'container uses' : 'containers use'} its network.` }));
+  }
+  return rows;
+}
+
+function depDetail(d, m, settings) {
+  const rows = [el('div', { class: 'detail-title' }, el('span', { class: `dot ${depDot(d)}` }), d.name)];
+  rows.push(el('p', { class: 'muted', text: `Docker state: ${d.state}. Uses the network of ${m.name}.` }));
+  rows.push(depNote(d, m, settings));
+  return rows;
+}
+
+function cutOffDetail(d) {
+  const note = d.compose
+    ? `Bring docker compose project ${d.compose} up again.`
+    : d.template ? 'Its template does not name a master CNAF watches. Recreate it yourself.' : 'No Unraid template. Recreate it yourself.';
+  return [
+    el('div', { class: 'detail-title' }, el('span', { class: 'dot warn' }), d.name),
+    el('p', { class: 'muted', text: `Docker state: ${d.state}. The container it used for its network is gone.` }),
+    el('div', { class: 'dep-note' }, el('span', { class: 'badge warn', text: 'No network' }), note),
+  ];
+}
+
+// mapGroup draws one master with lines to the containers that use its
+// network, and the detail of the selected box below it.
+function mapGroup(masterNode, deps, detail, emptyText) {
+  const map = el('div', { class: 'map' + (masterNode ? '' : ' map-flat') });
+  if (masterNode) {
+    if (deps.length) masterNode.classList.add('has-deps');
+    map.append(masterNode);
+  }
+  if (deps.length) map.append(el('ul', { class: 'map-deps' }, deps.map(n => el('li', {}, n))));
+  else if (emptyText) map.append(el('div', { class: 'map-empty', text: emptyText }));
+  const card = el('div', { class: 'card map-card' }, map);
+  if (detail) card.append(el('div', { class: 'node-detail' }, detail));
+  return card;
+}
+
 function renderOverview() {
   const st = app.state;
   const root = $('#ov-masters');
   const sum = $('#ov-summary');
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key || document.activeElement.dataset.filter : '';
   root.replaceChildren();
   sum.replaceChildren();
   if (!st || !st.engine) {
@@ -187,50 +268,70 @@ function renderOverview() {
     return;
   }
   const deps = st.masters.flatMap(m => m.dependents);
-  const stale = deps.filter(d => d.status === 'stale').length + (st.cutOff ? st.cutOff.length : 0);
-  const tile = (num, label) => el('div', { class: 'summary-item' }, el('div', { class: 'summary-num', text: num }), el('div', { class: 'summary-label', text: label }));
+  const cutOff = st.cutOff || [];
+  const counts = {
+    all: st.masters.length,
+    ok: deps.filter(OV_FILTERS.ok).length,
+    stopped: deps.filter(OV_FILTERS.stopped).length,
+    attention: deps.filter(OV_FILTERS.attention).length + cutOff.length,
+  };
+  const filter = OV_FILTERS[app.ovFilter] ? app.ovFilter : 'all';
+  const tile = (key, dot, label) => el('button', {
+    type: 'button',
+    class: 'summary-item',
+    'data-filter': key,
+    'aria-pressed': String(filter === key),
+    title: key === 'all' ? 'Show everything' : 'Show only these',
+    onclick: () => { app.ovFilter = filter === key ? 'all' : key; app.ovSelected = ''; renderOverview(); },
+  },
+  el('div', { class: 'summary-num', text: counts[key] }),
+  el('div', { class: 'summary-label' }, dot !== null ? el('span', { class: `dot ${dot}` }) : null, label));
   sum.append(
-    tile(st.masters.length, st.masters.length === 1 ? 'master' : 'masters'),
-    tile(deps.length, deps.length === 1 ? 'container on a master' : 'containers on a master'),
-    tile(deps.filter(d => d.status === 'ok').length, 'on the current network'),
-    tile(stale, stale === 1 ? 'needs attention' : 'need attention'),
+    tile('all', null, counts.all === 1 ? 'master' : 'masters'),
+    tile('ok', 'ok', 'on the current network'),
+    tile('stopped', '', 'stopped'),
+    tile('attention', 'warn', counts.attention === 1 ? 'needs attention' : 'need attention'),
   );
+
   const settings = st.engine.settings || {};
+  const match = OV_FILTERS[filter];
+  let shown = 0;
   for (const m of st.masters) {
+    const mine = m.dependents.filter(match);
+    if (filter !== 'all' && !mine.length) continue;
     const line = masterLine(m);
-    const card = el('div', { class: 'card' },
-      el('div', { class: 'card-head' },
-        el('span', { class: `dot ${line.dot}` }),
-        el('span', { class: 'card-title', text: m.name }),
-        el('span', { class: 'card-meta', text: line.text })));
-    if (!m.dependents.length) {
-      card.append(el('div', { class: 'empty', text: m.found ? 'No containers use this network.' : '' }));
-    }
-    for (const d of m.dependents) {
-      const dot = d.status === 'ok' ? 'ok' : d.status === 'stale' ? 'warn' : '';
-      card.append(el('div', { class: 'dep-row' },
-        el('div', { class: 'dep-name' }, el('span', { class: `dot ${dot}` }), d.name),
-        el('div', { class: 'dep-state', text: d.state }),
-        depNote(d, m, settings)));
-    }
-    root.append(card);
+    const mkey = `m|${m.name}`;
+    let detail = null;
+    if (app.ovSelected === mkey) detail = masterDetail(m);
+    const nodes = mine.map(d => {
+      const key = `d|${m.name}|${d.name}`;
+      if (app.ovSelected === key) detail = depDetail(d, m, settings);
+      return node(key, depDot(d), d.name, depSub(d));
+    });
+    const sub = !m.found ? 'not found' : m.state !== 'running' ? m.state : m.health || 'running';
+    root.append(mapGroup(node(mkey, line.dot, m.name, sub, 'master'), nodes, detail,
+      m.found ? 'No containers use this network.' : 'Not found. CNAF watches for it.'));
+    shown++;
   }
-  if (st.cutOff && st.cutOff.length) {
-    const card = el('div', { class: 'card' },
-      el('div', { class: 'card-head' },
-        el('span', { class: 'dot warn' }),
-        el('span', { class: 'card-title', text: 'Cut off, no master' }),
-        el('span', { class: 'card-meta', text: 'The container they used for their network is gone' })));
-    for (const d of st.cutOff) {
-      const note = d.compose
-        ? `Bring docker compose project ${d.compose} up again.`
-        : d.template ? 'Its template does not name a master CNAF watches. Recreate it yourself.' : 'No Unraid template. Recreate it yourself.';
-      card.append(el('div', { class: 'dep-row' },
-        el('div', { class: 'dep-name' }, el('span', { class: 'dot warn' }), d.name),
-        el('div', { class: 'dep-state', text: d.state }),
-        el('div', { class: 'dep-note' }, el('span', { class: 'badge warn', text: 'No network' }), note)));
-    }
+  if (cutOff.length && (filter === 'all' || filter === 'attention')) {
+    let detail = null;
+    const nodes = cutOff.map(d => {
+      const key = `c|${d.name}`;
+      if (app.ovSelected === key) detail = cutOffDetail(d);
+      return node(key, 'warn', d.name, `${d.state}, no network`);
+    });
+    const card = mapGroup(null, nodes, detail);
+    card.prepend(el('div', { class: 'card-head' },
+      el('span', { class: 'dot warn' }),
+      el('span', { class: 'card-title', text: 'Cut off, no master' }),
+      el('span', { class: 'card-meta', text: 'The container they used for their network is gone' })));
     root.append(card);
+    shown++;
+  }
+  if (!shown) root.append(el('div', { class: 'card empty', text: 'Nothing here right now.' }));
+  if (focused) {
+    const again = $(`[data-key="${CSS.escape(focused)}"], [data-filter="${CSS.escape(focused)}"]`);
+    if (again) again.focus();
   }
 }
 
@@ -730,6 +831,8 @@ function setLive(kind, text) {
 
 const refreshActivity = debounce(() => { if (app.page === 'activity') loadActivity(); }, 300);
 const refreshState = debounce(() => { if (app.page === 'overview' || app.page === 'activity') loadState(); }, 1500);
+// A container started or stopped: show it quickly.
+const refreshStateSoon = debounce(() => { if (app.page === 'overview' && !document.hidden) loadState(); }, 200);
 
 let streamWasOpen = false;
 
@@ -754,6 +857,7 @@ function connectStream() {
     // and goes to the login page if so.
     if (es.readyState === EventSource.CLOSED) setTimeout(() => { loadState(); connectStream(); }, 5000);
   });
+  es.addEventListener('docker', refreshStateSoon);
   es.addEventListener('log', (ev) => {
     try { addLogLine(JSON.parse(ev.data)); } catch { /* ignore */ }
   });
@@ -781,7 +885,8 @@ document.addEventListener('DOMContentLoaded', () => {
   route();
   loadSettings();
   connectStream();
-  // The overview also follows changes that send no event, such as a
-  // dependent stopped by hand.
-  setInterval(() => { if (app.page === 'overview' && !document.hidden) loadState(); }, 15000);
+  // Docker's events keep the overview live; this poll only covers a gap
+  // in them, and keeps the uptimes current.
+  setInterval(() => { if (app.page === 'overview' && !document.hidden) loadState(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && app.page === 'overview') loadState(); });
 });
