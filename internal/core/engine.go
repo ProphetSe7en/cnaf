@@ -4,7 +4,6 @@
 package core
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -108,16 +107,25 @@ func TailLines(path string, n int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines := make([]string, 0, n)
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 64*1024), 1<<20)
-	for sc.Scan() {
-		lines = append(lines, sc.Text())
-		if len(lines) > n {
-			lines = lines[1:]
-		}
+	// Split by hand rather than with bufio.Scanner, whose line limit would
+	// make one oversized line fail the whole read. A very long line is cut.
+	const maxLine = 16 << 10
+	b = bytes.TrimSuffix(b, []byte("\n"))
+	all := bytes.Split(b, []byte("\n"))
+	if len(b) == 0 {
+		all = nil
 	}
-	return lines, sc.Err()
+	if len(all) > n {
+		all = all[len(all)-n:]
+	}
+	lines := make([]string, 0, len(all))
+	for _, l := range all {
+		if len(l) > maxLine {
+			l = append(l[:maxLine:maxLine], []byte(" [cut]")...)
+		}
+		lines = append(lines, string(l))
+	}
+	return lines, nil
 }
 
 // Event is one line of events.jsonl.

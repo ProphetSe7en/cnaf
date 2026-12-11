@@ -984,18 +984,31 @@ start_web_ui() {
         log_message "⚠ WEB_UI=true, but this image has no web UI"
         return 0
     fi
+    # The login lives in /config. Without a volume there it is lost on every
+    # update of CNAF, and the first-run page would be open again to whoever
+    # reaches it first. So no volume, no web UI.
+    if ! awk '$5 == "/config" { found = 1 } END { exit !found }' /proc/self/mountinfo; then
+        log_message "✗ ERROR: WEB_UI=true needs a volume at /config, for example -v /mnt/user/appdata/containernetwork-autofix:/config. The web UI is not started; CNAF itself runs as usual."
+        return 0
+    fi
     log_message "Web UI on port ${WEB_UI_PORT:-6065}"
     (
         trap - TERM INT
-        delay=5
+        delay=5 failures=0
         while true; do
             started=${SECONDS}
             /app/cnaf-ui
             rc=$?
             # A UI that ran for a while gets a quick restart; one that keeps
-            # failing at once backs off up to 60 seconds.
-            if [ $((SECONDS - started)) -gt 60 ]; then delay=5; fi
-            log_message "⚠ The web UI stopped (exit ${rc}), starting it again in ${delay} seconds"
+            # failing at once backs off up to 60 seconds. Only the first
+            # failures go to the CNAF log, so a UI that cannot start does
+            # not push the engine's history out of it.
+            if [ $((SECONDS - started)) -gt 60 ]; then delay=5 failures=0; fi
+            failures=$((failures + 1))
+            if [ "${failures}" -le 3 ]; then
+                log_message "⚠ The web UI stopped (exit ${rc}), starting it again in ${delay} seconds"
+                [ "${failures}" -eq 3 ] && log_message "  It keeps failing; retrying every minute without logging this again. See docker logs for the reason."
+            fi
             sleep "${delay}"
             delay=$((delay * 2)); [ "${delay}" -gt 60 ] && delay=60
         done

@@ -64,7 +64,7 @@ func main() {
 		Handler:           srv.Handler(ctx, static),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      0, // the live stream needs an open-ended response
+		WriteTimeout:      60 * time.Second, // the live stream will lift this per request
 		IdleTimeout:       120 * time.Second,
 	}
 

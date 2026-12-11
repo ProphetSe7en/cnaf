@@ -11,6 +11,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -65,12 +66,16 @@ func isAllowed(path string) bool {
 }
 
 // ErrNotFound is returned when Docker answers 404.
-var ErrNotFound = fmt.Errorf("docker: not found")
+var ErrNotFound = errors.New("docker: not found")
+
+// ErrNotAllowed is returned for a path outside the allowlist, for example a
+// container name with characters Docker names cannot have.
+var ErrNotAllowed = errors.New("docker: path not allowed")
 
 // get performs a GET on an allowed path and decodes the JSON answer into v.
 func (c *Client) get(ctx context.Context, path string, query url.Values, v any) error {
 	if !isAllowed(path) {
-		return fmt.Errorf("docker: path not allowed: %q", path)
+		return fmt.Errorf("%w: %q", ErrNotAllowed, path)
 	}
 	u := url.URL{Scheme: "http", Host: "docker", Path: path, RawQuery: query.Encode()}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)

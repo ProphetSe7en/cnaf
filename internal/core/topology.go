@@ -101,7 +101,9 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 	for _, m := range masters {
 		v := MasterView{Name: m, Dependents: []DependentView{}}
 		md, err := d.Inspect(ctx, m)
-		if errors.Is(err, docker.ErrNotFound) {
+		if errors.Is(err, docker.ErrNotFound) || errors.Is(err, docker.ErrNotAllowed) {
+			// Not there, or a name Docker cannot have: shown as not found,
+			// without taking the other masters down with it.
 			views = append(views, v)
 			continue
 		}
@@ -120,7 +122,9 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 		for _, c := range all {
 			name := c.Name()
 			mode := c.HostConfig.NetworkMode
-			if isMaster[name] || !strings.HasPrefix(mode, "container:") {
+			// <name>-cnaf-old is the engine's backup during a recreate, not a
+			// dependent of its own; the engine skips it too.
+			if isMaster[name] || !strings.HasPrefix(mode, "container:") || strings.HasSuffix(name, "-cnaf-old") {
 				continue
 			}
 			target := strings.TrimPrefix(mode, "container:")
@@ -145,11 +149,19 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 				dv.Reason = "attached to a network that no longer exists"
 			case c.State != "running":
 				dv.Status = StatusStopped
+			case !md.State.Running:
+				dv.Status = StatusStale
+				dv.Reason = "the master is not running"
 			default:
 				// Same rule as the engine's joined_current_namespace: a
 				// plain restart of the master keeps its id but gives it a
 				// new network, so a dependent started before it is cut off.
 				dd, err := d.Inspect(ctx, c.ID)
+				if errors.Is(err, docker.ErrNotFound) {
+					// Removed since the list was made: during a recreate
+					// the engine renames and removes containers.
+					continue
+				}
 				if err != nil {
 					return nil, err
 				}
