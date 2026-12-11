@@ -205,6 +205,7 @@ function node(key, dot, name, sub, extraClass) {
     class: `node ${dot || 'stopped'}${extraClass ? ' ' + extraClass : ''}`,
     'data-key': key,
     'aria-expanded': String(open),
+    'aria-controls': open ? 'ov-detail' : null,
     onclick: () => { app.ovSelected = open ? '' : key; renderOverview(); },
   },
   el('span', { class: `dot ${dot}` }),
@@ -252,7 +253,7 @@ function mapGroup(masterNode, deps, detail, emptyText) {
   if (deps.length) map.append(el('ul', { class: 'map-deps' }, deps.map(n => el('li', {}, n))));
   else if (emptyText) map.append(el('div', { class: 'map-empty', text: emptyText }));
   const card = el('div', { class: 'card map-card' }, map);
-  if (detail) card.append(el('div', { class: 'node-detail' }, detail));
+  if (detail) card.append(el('div', { class: 'node-detail', id: 'ov-detail', role: 'region', 'aria-label': 'Details' }, detail));
   return card;
 }
 
@@ -329,6 +330,9 @@ function renderOverview() {
     shown++;
   }
   if (!shown) root.append(el('div', { class: 'card empty', text: 'Nothing here right now.' }));
+  // The selected box is gone (removed, or filtered out): forget it, so it
+  // does not reopen by itself when a container of that name comes back.
+  if (app.ovSelected && !$('#ov-detail')) app.ovSelected = '';
   if (focused) {
     const again = $(`[data-key="${CSS.escape(focused)}"], [data-filter="${CSS.escape(focused)}"]`);
     if (again) again.focus();
