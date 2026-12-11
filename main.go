@@ -53,10 +53,15 @@ func main() {
 		log.Fatalf("embedded UI: %v", err)
 	}
 
+	paths := core.DefaultPaths()
 	srv := &api.Server{
-		Docker: d,
-		Paths:  core.DefaultPaths(),
-		Auth:   api.InitAuth(core.UIConfigPath),
+		Docker:       d,
+		Paths:        paths,
+		Auth:         api.InitAuth(core.UIConfigPath),
+		Hub:          api.NewHub(ctx, paths.Events, paths.Log),
+		SettingsPath: core.SettingsFile,
+		ReloadFlag:   core.ReloadFlag,
+		UIConfigPath: core.UIConfigPath,
 	}
 
 	server := &http.Server{
@@ -64,7 +69,7 @@ func main() {
 		Handler:           srv.Handler(ctx, static),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second, // the live stream will lift this per request
+		WriteTimeout:      60 * time.Second, // /api/stream lifts this for itself
 		IdleTimeout:       120 * time.Second,
 	}
 

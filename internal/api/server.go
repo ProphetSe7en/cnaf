@@ -25,9 +25,13 @@ var Version = "dev"
 
 // Server holds what the handlers need.
 type Server struct {
-	Docker *docker.Client
-	Paths  core.Paths
-	Auth   *auth.Store
+	Docker       *docker.Client
+	Paths        core.Paths
+	Auth         *auth.Store
+	Hub          *Hub
+	SettingsPath string // settings.conf, shared with the engine
+	ReloadFlag   string // touched to make the engine reload
+	UIConfigPath string // ui.json, the UI's own security settings
 }
 
 // Handler builds the full handler chain: routes, then auth, CSRF and
@@ -39,6 +43,11 @@ func (s *Server) Handler(ctx context.Context, static fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/state", s.handleState)
 	mux.HandleFunc("GET /api/log", s.handleLog)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/activity", s.handleActivity)
+	mux.Handle("GET /api/stream", s.Hub)
+	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
+	mux.HandleFunc("PUT /api/settings/engine", s.handlePutEngineSettings)
+	mux.HandleFunc("PUT /api/settings/security", s.handlePutSecuritySettings)
 
 	ah := &AuthHandlers{Store: s.Auth}
 	rl := auth.AuthRateLimitMiddleware(s.Auth)
@@ -222,6 +231,12 @@ func InitAuth(uiConfigPath string) *auth.Store {
 		log.Printf("auth: mode=%s required=%s", cfg.Mode, cfg.Requirement)
 	} else {
 		log.Printf("auth: no account yet, the first visit goes to /setup")
+	}
+	// Behind a reverse proxy on the Docker network, every request comes from
+	// the proxy's private address. Without TRUSTED_PROXIES that counts as
+	// local, so the LAN exception would let the internet in.
+	if cfg.Mode != auth.ModeNone && cfg.Requirement == auth.RequireExtLocal && len(cfg.TrustedProxies) == 0 {
+		log.Printf("auth: local addresses skip login. If CNAF is behind a reverse proxy (SWAG, NPM, Traefik), set Trusted Proxies, or every request through it counts as local.")
 	}
 	if cfg.Mode == auth.ModeNone {
 		log.Printf("auth: WARNING, authentication is disabled. Anyone who can reach this port controls what CNAF watches.")

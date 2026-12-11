@@ -1065,8 +1065,26 @@ while true; do
     RETRY_COUNT=$((RETRY_COUNT + 1))
     [ $RETRY_COUNT -gt $MAX_RETRIES ] && break
     log_message "Waiting for ${MISSING[*]}... (attempt ${RETRY_COUNT}/${MAX_RETRIES})"
-    sleep ${RETRY_DELAY}
+    # Sleep in steps, so masters changed in the web UI while CNAF waits
+    # (a first setup, where the default master does not exist) are used at
+    # once and get a fresh set of attempts.
+    for ((_s = 0; _s < RETRY_DELAY; _s++)); do
+        [ "${WEB_UI}" = "true" ] && [ -f "${RELOAD_FLAG}" ] && break
+        sleep 1
+    done
+    if [ "${WEB_UI}" = "true" ] && [ -f "${RELOAD_FLAG}" ]; then
+        rm -f "${RELOAD_FLAG}"
+        apply_settings
+        for m in "${!MASTER_ID[@]}"; do
+            is_master "${m}" || unset "MASTER_ID[$m]"
+        done
+        log_message "Settings reloaded from the web UI"
+        log_message "Master Containers: ${MASTERS[*]}"
+        emit_event reload ok "" masters="$(IFS=,; printf '%s' "${MASTERS[*]}")"
+        RETRY_COUNT=0
+    fi
 done
+unset _s
 
 for m in "${MISSING[@]}"; do
     log_message "✗ ERROR: ${m} not found after ${MAX_RETRIES} attempts."
@@ -1086,10 +1104,15 @@ for m in "${MISSING[@]}"; do
     fi
 done
 if [ ${#MISSING[@]} -eq ${#MASTERS[@]} ]; then
-    log_message "Exiting."
-    exit 1
+    if [ "${WEB_UI}" != "true" ]; then
+        log_message "Exiting."
+        exit 1
+    fi
+    # With the web UI the master can be set there, so CNAF stays up and
+    # watches for the names it has.
+    log_message "No master found. Set the master in the web UI, or start it; CNAF keeps watching."
 fi
-if [ ${#MISSING[@]} -gt 0 ]; then
+if [ ${#MISSING[@]} -gt 0 ] && [ ${#MISSING[@]} -lt ${#MASTERS[@]} ]; then
     log_message "Going on with the masters that were found. ${MISSING[*]} is watched too, and its dependents are handled when it starts."
 fi
 
