@@ -1,3 +1,14 @@
+# Web UI (cnaf-ui): a static Go binary. Only started when WEB_UI=true.
+FROM golang:1.27.5-alpine AS builder
+ARG VERSION=dev
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY main.go ./
+COPY internal/ internal/
+COPY ui/ ui/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/cnaf-ui .
+
 # Pinned Alpine for reproducibility + predictable security upgrade cadence.
 # Bump deliberately when upstream Alpine ships a patch we want.
 FROM alpine:3.24
@@ -29,6 +40,10 @@ WORKDIR /app
 # Copy the script
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
+COPY --from=builder /out/cnaf-ui /app/cnaf-ui
+
+# Web UI port, only listening with WEB_UI=true.
+EXPOSE 6065
 
 # Healthcheck: verify docker.sock is reachable AND our event watcher is alive.
 # Master container being down is NOT a CNAF problem — CNAF should remain healthy

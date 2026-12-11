@@ -974,6 +974,35 @@ process_dependent() {
     fi
 }
 
+# start_web_ui starts the web UI with WEB_UI=true, and starts it again if it
+# stops. The engine does not depend on it: a UI that fails leaves CNAF
+# recreating dependents as before.
+UI_PID=""
+start_web_ui() {
+    [ "${WEB_UI}" = "true" ] || return 0
+    if [ ! -x /app/cnaf-ui ]; then
+        log_message "⚠ WEB_UI=true, but this image has no web UI"
+        return 0
+    fi
+    log_message "Web UI on port ${WEB_UI_PORT:-6065}"
+    (
+        trap - TERM INT
+        delay=5
+        while true; do
+            started=${SECONDS}
+            /app/cnaf-ui
+            rc=$?
+            # A UI that ran for a while gets a quick restart; one that keeps
+            # failing at once backs off up to 60 seconds.
+            if [ $((SECONDS - started)) -gt 60 ]; then delay=5; fi
+            log_message "⚠ The web UI stopped (exit ${rc}), starting it again in ${delay} seconds"
+            sleep "${delay}"
+            delay=$((delay * 2)); [ "${delay}" -gt 60 ] && delay=60
+        done
+    ) &
+    UI_PID=$!
+}
+
 mkdir -p "${RUN_DIR}"
 rm -f "${RELOAD_FLAG}"
 [ "${WEB_UI}" = "true" ] && mkdir -p "${CONFIG_DIR}"
@@ -999,6 +1028,7 @@ done
 unset _k _from_ui
 emit_event engine start "" masters="$(IFS=,; printf '%s' "${MASTERS[*]}")"
 rotate_log
+start_web_ui
 
 # Wait for the masters to be ready with retry logic. CNAF goes on as soon as
 # all of them are there, or with the ones it found once the retries run out.
@@ -1291,6 +1321,10 @@ shutdown_handler() {
     log_message "Shutdown signal received, stopping event watcher..."
     kill "$PIPELINE_PID" 2>/dev/null
     pkill -f "^docker events" 2>/dev/null || true
+    if [ -n "${UI_PID}" ]; then
+        kill "${UI_PID}" 2>/dev/null
+        pkill -x cnaf-ui 2>/dev/null || true
+    fi
     log_message "CNAF stopped cleanly."
     exit 0
 }
