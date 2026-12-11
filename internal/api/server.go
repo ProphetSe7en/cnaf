@@ -47,7 +47,8 @@ func (s *Server) Handler(ctx context.Context, static fs.FS) http.Handler {
 	mux.Handle("GET /api/stream", s.Hub)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings/engine", s.handlePutEngineSettings)
-	mux.HandleFunc("PUT /api/settings/security", s.handlePutSecuritySettings)
+	// Rate limited: the body can carry the password.
+	mux.Handle("PUT /api/settings/security", auth.AuthRateLimitMiddleware(s.Auth)(http.HandlerFunc(s.handlePutSecuritySettings)))
 
 	ah := &AuthHandlers{Store: s.Auth}
 	rl := auth.AuthRateLimitMiddleware(s.Auth)

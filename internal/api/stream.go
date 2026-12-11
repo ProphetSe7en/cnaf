@@ -19,6 +19,9 @@ import (
 // the bound stops a client that opens streams in a loop.
 const maxStreamClients = 32
 
+// streamWriteTimeout is how long one write to a live stream may take.
+const streamWriteTimeout = 15 * time.Second
+
 // message is one server-sent event.
 type message struct {
 	kind string // "event" or "log"
@@ -105,9 +108,13 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer h.unsubscribe(c)
 
 	rc := http.NewResponseController(w)
-	// The server's write timeout is for ordinary requests; a stream stays
-	// open for as long as the page does.
-	_ = rc.SetWriteDeadline(time.Time{})
+	// The server's timeouts are for ordinary requests; a stream stays open
+	// for as long as the page does. The read deadline must go too: when it
+	// passes, net/http cancels the request context and the stream would end
+	// every 30 seconds. Each write gets its own short deadline instead, so a
+	// client that stops reading is dropped rather than held forever.
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -122,10 +129,12 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
+			_ = rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
 			}
 		case m := <-c:
+			_ = rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
 			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", m.kind, m.data); err != nil {
 				return
 			}
@@ -136,15 +145,21 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// tailer reads lines appended to a file. When the file is replaced (the
-// engine trims it with tail and mv) it continues at the end of the new file:
-// the trimmed file holds the same last lines, so nothing is sent twice.
+// tailer reads lines appended to a file. The engine trims its files by
+// writing the last lines to a new file and moving it over the old one, and it
+// often does so right after a pass ends. The new file starts with the end of
+// the old one, so the tailer finds the last bytes it has already seen in the
+// new file and goes on right after them: lines written just before the trim
+// are still sent, and nothing is sent twice.
 type tailer struct {
 	path    string
 	off     int64
 	ino     uint64
 	partial []byte
+	seen    []byte // the last bytes read, to find the place again after a trim
 }
+
+const tailSeen = 4 << 10
 
 func fileIno(fi os.FileInfo) uint64 {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
@@ -153,44 +168,83 @@ func fileIno(fi os.FileInfo) uint64 {
 	return 0
 }
 
-func (t *tailer) skipToEnd() {
-	if fi, err := os.Stat(t.path); err == nil {
-		t.off, t.ino = fi.Size(), fileIno(fi)
+func (t *tailer) remember(b []byte) {
+	t.seen = append(t.seen, b...)
+	if len(t.seen) > tailSeen {
+		t.seen = append([]byte(nil), t.seen[len(t.seen)-tailSeen:]...)
 	}
+}
+
+func (t *tailer) skipToEnd() {
+	fi, err := os.Stat(t.path)
+	if err != nil {
+		return
+	}
+	t.off, t.ino = fi.Size(), fileIno(fi)
+	f, err := os.Open(t.path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	start := max(t.off-tailSeen, 0)
+	b := make([]byte, t.off-start)
+	if n, _ := f.ReadAt(b, start); n > 0 {
+		t.remember(b[:n])
+	}
+}
+
+// resync finds where to go on in a file that was replaced or cut.
+func (t *tailer) resync(f *os.File) {
+	t.off = 0
+	if len(t.seen) == 0 {
+		t.partial = nil
+		return
+	}
+	head, _ := io.ReadAll(io.LimitReader(f, 4<<20))
+	// The kept part is longer than what the tailer remembers: find the
+	// remembered bytes in it.
+	if i := bytes.Index(head, t.seen); i >= 0 {
+		t.off = int64(i + len(t.seen))
+		return
+	}
+	// The kept part is shorter: the file starts with the end of what was
+	// remembered. Take the longest such start that ends a line.
+	for p := min(len(t.seen), len(head)); p > 0; p-- {
+		if head[p-1] == '\n' && bytes.HasSuffix(t.seen, head[:p]) {
+			// Anything after the match is read again, an unfinished line too.
+			t.off, t.partial = int64(p), nil
+			return
+		}
+	}
+	// Not found: a different file altogether. Read it from the start.
+	t.partial, t.seen = nil, nil
 }
 
 // read returns the complete lines added since the last call, at most 1 MiB.
 func (t *tailer) read() [][]byte {
-	fi, err := os.Stat(t.path)
+	f, err := os.Open(t.path)
 	if err != nil {
 		t.off, t.ino, t.partial = 0, 0, nil
 		return nil
 	}
-	if ino := fileIno(fi); ino != t.ino {
-		if t.ino == 0 {
-			// The file appeared since the last look: read it from the start.
-			t.off = 0
-		} else {
-			t.off = fi.Size()
-		}
-		t.ino, t.partial = ino, nil
-	}
-	if fi.Size() < t.off {
-		t.off, t.partial = 0, nil
-	}
-	if fi.Size() == t.off {
-		return nil
-	}
-	f, err := os.Open(t.path)
+	defer f.Close()
+	fi, err := f.Stat()
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	if ino := fileIno(fi); ino != t.ino || fi.Size() < t.off {
+		t.ino = ino
+		t.resync(f)
+	}
+	if fi.Size() <= t.off {
+		return nil
+	}
 	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
 		return nil
 	}
 	b, _ := io.ReadAll(io.LimitReader(f, 1<<20))
 	t.off += int64(len(b))
+	t.remember(b)
 	b = append(t.partial, b...)
 	last := bytes.LastIndexByte(b, '\n')
 	if last < 0 {

@@ -17,7 +17,7 @@ for _k in "${SETTING_KEYS[@]}"; do
 done
 unset _k
 WEB_UI="${WEB_UI:-false}"
-CONFIG_DIR="${CONFIG_DIR:-/config}"
+CONFIG_DIR=/config
 SETTINGS_FILE="${CONFIG_DIR}/settings.conf"
 EVENTS_FILE="${CONFIG_DIR}/events.jsonl"
 MAX_EVENT_LINES=2000

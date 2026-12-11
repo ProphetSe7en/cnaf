@@ -119,3 +119,44 @@ func TestTailerFollowsAppendAndRotation(t *testing.T) {
 		t.Fatalf("after rotation: %q", got)
 	}
 }
+
+func TestTailerKeepsLinesWrittenBeforeTrim(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	write := func(name, s string) { os.WriteFile(name, []byte(s), 0o644) }
+	appendTo := func(s string) {
+		f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+		f.WriteString(s)
+		f.Close()
+	}
+	write(p, "l1 10:00\nl2 10:01\n")
+	tl := &tailer{path: p}
+	tl.skipToEnd()
+	appendTo("l3 10:02\n")
+	if got := tl.read(); len(got) != 1 || string(got[0]) != "l3 10:02" {
+		t.Fatalf("append: %q", got)
+	}
+	// The pass ends and the engine trims in the same second: l4 and l5 are
+	// written, then the file is cut to its last three lines, twice.
+	appendTo("l4 10:03\nl5 10:04\n")
+	write(p+".tmp", "l3 10:02\nl4 10:03\nl5 10:04\n")
+	os.Rename(p+".tmp", p)
+	appendTo("l6 10:05\n")
+	write(p+".tmp", "l4 10:03\nl5 10:04\nl6 10:05\n")
+	os.Rename(p+".tmp", p)
+	got := tl.read()
+	want := []string{"l4 10:03", "l5 10:04", "l6 10:05"}
+	if len(got) != len(want) {
+		t.Fatalf("after trims: %q", got)
+	}
+	for i := range want {
+		if string(got[i]) != want[i] {
+			t.Fatalf("after trims: %q", got)
+		}
+	}
+	// A different file altogether is read from the start.
+	write(p+".tmp", "fresh\n")
+	os.Rename(p+".tmp", p)
+	if got := tl.read(); len(got) != 1 || string(got[0]) != "fresh" {
+		t.Fatalf("new file: %q", got)
+	}
+}

@@ -131,7 +131,7 @@ func (s *Server) handlePutEngineSettings(w http.ResponseWriter, r *http.Request)
 		}
 		if core.EnvLocked(st, k) {
 			// T77: sending back the value it already has is not a change.
-			if st.Settings[k].Value == v {
+			if nv, err := core.NormalizeEngineSetting(k, v); err == nil && nv == st.Settings[k].Value {
 				continue
 			}
 			writeError(w, http.StatusForbidden, fmt.Sprintf("%s is set in the container. Change it in the Unraid template or compose file.", k))
@@ -265,11 +265,20 @@ func (s *Server) handlePutSecuritySettings(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("Security settings: %v", err))
 		return
 	}
-	// Turning login off, or saving while it is off, needs the password:
-	// otherwise anyone the local bypass lets in could switch it off.
-	if b.Authentication == "none" {
+	// Any change to who gets in needs the password, not only turning login
+	// off: someone the local exception lets in could otherwise widen Trusted
+	// Networks or clear Trusted Proxies and open the door just as well. Only
+	// the session length can be changed without it. Saving while login is
+	// off always asks.
+	cur := s.securitySnapshot()
+	trustChanged := b.Authentication == "none" ||
+		b.Authentication != cur.Authentication ||
+		b.AuthenticationRequired != cur.AuthenticationRequired ||
+		(!cfg.TrustedNetworksLocked && !sameNetworks(b.TrustedNetworks, cur.TrustedNetworks)) ||
+		(!cfg.TrustedProxiesLocked && !sameProxies(b.TrustedProxies, cur.TrustedProxies))
+	if trustChanged {
 		if b.ConfirmPassword == "" || !s.Auth.VerifyPassword(s.Auth.Username(), b.ConfirmPassword) {
-			writeError(w, http.StatusUnauthorized, "Enter your current password to turn login off.")
+			writeError(w, http.StatusUnauthorized, "Enter your current password to change who can sign in.")
 			return
 		}
 	}

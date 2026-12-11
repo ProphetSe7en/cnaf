@@ -10,10 +10,10 @@ import (
 func TestNormalizeEngineSetting(t *testing.T) {
 	good := map[[2]string]string{
 		{"MASTER_CONTAINER", " vpn-gateway , GluetunVPN,vpn-gateway "}: "vpn-gateway,GluetunVPN",
-		{"MASTER_HEALTH_TIMEOUT", "300"}:                                "300",
-		{"MASTER_HEALTH_TIMEOUT", "0"}:                                  "0",
-		{"MAX_LOG_LINES", "1000"}:                                       "1000",
-		{"FIX_STALE_ON_START", "false"}:                                 "false",
+		{"MASTER_HEALTH_TIMEOUT", "300"}:                               "300",
+		{"MASTER_HEALTH_TIMEOUT", "0"}:                                 "0",
+		{"MAX_LOG_LINES", "1000"}:                                      "1000",
+		{"FIX_STALE_ON_START", "false"}:                                "false",
 	}
 	for in, want := range good {
 		got, err := NormalizeEngineSetting(in[0], in[1])
