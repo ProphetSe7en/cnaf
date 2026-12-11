@@ -74,7 +74,16 @@ declare -A SETTING_DEFAULT=(
 setting_valid() {
     case "$1" in
         MASTER_CONTAINER)
-            [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9_.,\ -]*$ ]] ;;
+            # Every name in the list must be a valid container name on its
+            # own: no leading dash, no inner space.
+            local part parts
+            IFS=',' read -ra parts <<< "$2"
+            [ ${#parts[@]} -gt 0 ] || return 1
+            for part in "${parts[@]}"; do
+                part="${part#"${part%%[![:space:]]*}"}"
+                part="${part%"${part##*[![:space:]]}"}"
+                [[ "${part}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || return 1
+            done ;;
         RESTART_WAIT_TIME|MASTER_HEALTH_TIMEOUT|MAX_LOG_LINES)
             [[ "$2" =~ ^[0-9]{1,6}$ ]] ;;
         RESTART_STOPPED_DEPENDENTS|FIX_STALE_ON_START|RECREATE_COMPOSE_DEPENDENTS|SKIP_COMPOSE_DEPENDENTS)
@@ -102,7 +111,9 @@ declare -A SETTING_SOURCE
 apply_settings() {
     local k v line
     local -A file_value=()
-    if [ -f "${SETTINGS_FILE}" ]; then
+    # Only with the UI on: someone who turns it off gets exactly the
+    # container variables and defaults, whatever is left in /config.
+    if [ "${WEB_UI}" = "true" ] && [ -f "${SETTINGS_FILE}" ]; then
         while IFS= read -r line || [ -n "${line}" ]; do
             line=${line%$'\r'}
             [[ "${line}" =~ ^([A-Z_]+)=(.*)$ ]] || continue
@@ -1237,10 +1248,16 @@ reload_settings() {
 # Returns RELOAD_RC when the web UI asked for a reload, 0 when docker events
 # ended.
 watch_events() {
-    local name m rc filters=()
+    local name m rc evfd ev_pid filters=()
     for m in "${MASTERS[@]}"; do
         filters+=(--filter "container=${m}")
     done
+    # After a reload, replay what started while nobody was watching.
+    [ -n "${WATCH_SINCE}" ] && filters+=(--since "${WATCH_SINCE}")
+    # Its own descriptor, and the pid saved at once: $! changes with every
+    # later process substitution, and the passes use those.
+    exec {evfd}< <(exec docker events "${filters[@]}" --filter 'event=start' --format '{{.Actor.Attributes.name}}')
+    ev_pid=$!
     while true; do
         if read -r -t 5 name; then
             queue_master "${name}"
@@ -1253,13 +1270,16 @@ watch_events() {
         else
             rc=$?
             # 1 is end of stream; above 128 is the timeout.
-            [ "${rc}" -le 128 ] && return 0
+            [ "${rc}" -le 128 ] && { exec {evfd}<&-; return 0; }
+            # Only stop on a timeout: then nothing is waiting unread in
+            # the stream, so no start is thrown away.
+            if [ "${WEB_UI}" = "true" ] && [ -f "${RELOAD_FLAG}" ]; then
+                kill "${ev_pid}" 2>/dev/null
+                exec {evfd}<&-
+                return "${RELOAD_RC}"
+            fi
         fi
-        if [ -f "${RELOAD_FLAG}" ]; then
-            kill "$!" 2>/dev/null
-            return "${RELOAD_RC}"
-        fi
-    done < <(exec docker events "${filters[@]}" --filter 'event=start' --format '{{.Actor.Attributes.name}}')
+    done <&"${evfd}"
 }
 
 # SIGTERM/SIGINT handler: stop the watcher and docker events, then exit
@@ -1276,11 +1296,17 @@ shutdown_handler() {
 }
 trap shutdown_handler TERM INT
 
+WATCH_SINCE=""
 while true; do
     watch_events &
     PIPELINE_PID=$!
     wait "$PIPELINE_PID"
     rc=$?
     [ "${rc}" -eq "${RELOAD_RC}" ] || exit "${rc}"
+    # The watcher stopped after 5 quiet seconds. Starts from here on, while
+    # the reload runs (it can take minutes when it recreates dependents),
+    # are replayed by the next watcher; a few seconds of margin cost nothing,
+    # because a pass leaves alone what is already in the right network.
+    WATCH_SINCE=$(( $(date +%s) - 3 ))
     reload_settings
 done
