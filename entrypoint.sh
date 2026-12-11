@@ -4,6 +4,31 @@
 # https://github.com/buxxdev/containernetwork-autofix
 
 # ============ ENVIRONMENT VARIABLES (with defaults) ============
+# Settings that can also be changed in the web UI. A container variable with a
+# value always wins; an empty one (an Unraid field left blank) counts as not
+# set, so the value saved in the UI, or else the default, applies. Recorded
+# before the defaults below fill the variables in.
+SETTING_KEYS=(MASTER_CONTAINER RESTART_WAIT_TIME MASTER_HEALTH_TIMEOUT
+    RESTART_STOPPED_DEPENDENTS FIX_STALE_ON_START RECREATE_COMPOSE_DEPENDENTS
+    SKIP_COMPOSE_DEPENDENTS MAX_LOG_LINES)
+declare -A ENV_VALUE
+for _k in "${SETTING_KEYS[@]}"; do
+    [ -n "${!_k}" ] && ENV_VALUE[$_k]=${!_k}
+done
+unset _k
+WEB_UI="${WEB_UI:-false}"
+CONFIG_DIR="${CONFIG_DIR:-/config}"
+SETTINGS_FILE="${CONFIG_DIR}/settings.conf"
+EVENTS_FILE="${CONFIG_DIR}/events.jsonl"
+MAX_EVENT_LINES=2000
+# Runtime files shared with the web UI: the effective settings, and the flag
+# the UI raises when settings were saved.
+RUN_DIR=/tmp/cnaf
+STATE_FILE="${RUN_DIR}/state.json"
+RELOAD_FLAG="${RUN_DIR}/reload"
+# The event watcher exits with this code when it stops for a reload.
+RELOAD_RC=75
+
 MASTER_CONTAINER="${MASTER_CONTAINER:-GluetunVPN}"
 RESTART_WAIT_TIME="${RESTART_WAIT_TIME:-15}"
 LOG_FILE="${LOG_FILE:-/var/log/containernetwork-autofix.log}"
@@ -32,24 +57,130 @@ MASTER_HEALTH_TIMEOUT="${MASTER_HEALTH_TIMEOUT:-300}"
 [[ "${RESTART_WAIT_TIME}" =~ ^[0-9]+$ ]] || RESTART_WAIT_TIME=15
 [[ "${MAX_RETRIES}" =~ ^[0-9]+$ ]] || MAX_RETRIES=10
 [[ "${RETRY_DELAY}" =~ ^[0-9]+$ ]] || RETRY_DELAY=10
+[[ "${MAX_LOG_LINES}" =~ ^[0-9]+$ ]] || MAX_LOG_LINES=1000
 # ================================================================
+
+declare -A SETTING_DEFAULT=(
+    [MASTER_CONTAINER]=GluetunVPN [RESTART_WAIT_TIME]=15
+    [MASTER_HEALTH_TIMEOUT]=300 [RESTART_STOPPED_DEPENDENTS]=false
+    [FIX_STALE_ON_START]=true [RECREATE_COMPOSE_DEPENDENTS]=false
+    [SKIP_COMPOSE_DEPENDENTS]=true [MAX_LOG_LINES]=1000
+)
+
+# setting_valid reports whether a value saved in the UI is acceptable for a
+# setting. The settings file is written by the UI, but it sits in appdata, so
+# it is checked here as well: it is parsed, never sourced, and a value that
+# does not match is ignored.
+setting_valid() {
+    case "$1" in
+        MASTER_CONTAINER)
+            [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9_.,\ -]*$ ]] ;;
+        RESTART_WAIT_TIME|MASTER_HEALTH_TIMEOUT|MAX_LOG_LINES)
+            [[ "$2" =~ ^[0-9]{1,6}$ ]] ;;
+        RESTART_STOPPED_DEPENDENTS|FIX_STALE_ON_START|RECREATE_COMPOSE_DEPENDENTS|SKIP_COMPOSE_DEPENDENTS)
+            [[ "$2" =~ ^(true|false)$ ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# json_str prints its argument as a JSON string.
+json_str() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    s=${s//$'\t'/\\t}
+    s=$(printf '%s' "${s}" | tr -d '\000-\010\013\014\016-\037')
+    printf '"%s"' "${s}"
+}
+
+# apply_settings sets every UI-editable setting from, in this order: the
+# container variable, the settings file, the default. SETTING_SOURCE records
+# where each value came from, for the UI. Writes the result to STATE_FILE.
+declare -A SETTING_SOURCE
+apply_settings() {
+    local k v line
+    local -A file_value=()
+    if [ -f "${SETTINGS_FILE}" ]; then
+        while IFS= read -r line || [ -n "${line}" ]; do
+            line=${line%$'\r'}
+            [[ "${line}" =~ ^([A-Z_]+)=(.*)$ ]] || continue
+            k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+            if [ -z "${SETTING_DEFAULT[$k]+x}" ]; then
+                log_message "⚠ Ignoring ${k} in settings.conf: not a setting CNAF knows"
+            elif setting_valid "${k}" "${v}"; then
+                file_value[$k]=${v}
+            else
+                log_message "⚠ Ignoring ${k} in settings.conf: not a valid value"
+            fi
+        done < "${SETTINGS_FILE}"
+    fi
+    for k in "${SETTING_KEYS[@]}"; do
+        if [ -n "${ENV_VALUE[$k]+x}" ]; then
+            v=${ENV_VALUE[$k]}
+            SETTING_SOURCE[$k]=env
+            # Same rule as before the UI existed: a number that is not a
+            # number falls back to the default.
+            case "${k}" in
+                RESTART_WAIT_TIME|MASTER_HEALTH_TIMEOUT|MAX_LOG_LINES)
+                    [[ "${v}" =~ ^[0-9]+$ ]] || v=${SETTING_DEFAULT[$k]} ;;
+            esac
+        elif [ -n "${file_value[$k]+x}" ]; then
+            v=${file_value[$k]}
+            SETTING_SOURCE[$k]=ui
+        else
+            v=${SETTING_DEFAULT[$k]}
+            SETTING_SOURCE[$k]=default
+        fi
+        printf -v "${k}" '%s' "${v}"
+    done
+    parse_masters
+    write_state
+}
 
 # MASTER_CONTAINER may name several masters, separated by commas, for example
 # "GluetunVPN,GluetunVPN-slskd". Each master is handled in its own pass, and
 # during that pass MASTER_CONTAINER holds that master's name, so every function
 # below works on one master at a time exactly as with a single master.
 MASTERS=()
-IFS=',' read -ra _master_list <<< "${MASTER_CONTAINER}"
-for _m in "${_master_list[@]}"; do
-    _m="${_m#"${_m%%[![:space:]]*}"}"
-    _m="${_m%"${_m##*[![:space:]]}"}"
-    [ -z "${_m}" ] && continue
-    case " ${MASTERS[*]} " in *" ${_m} "*) continue ;; esac
-    MASTERS+=("${_m}")
-done
-unset _m _master_list
-[ ${#MASTERS[@]} -eq 0 ] && MASTERS=(GluetunVPN)
-MASTER_CONTAINER="${MASTERS[0]}"
+parse_masters() {
+    local m list
+    MASTERS=()
+    IFS=',' read -ra list <<< "${MASTER_CONTAINER}"
+    for m in "${list[@]}"; do
+        m="${m#"${m%%[![:space:]]*}"}"
+        m="${m%"${m##*[![:space:]]}"}"
+        [ -z "${m}" ] && continue
+        case " ${MASTERS[*]} " in *" ${m} "*) continue ;; esac
+        MASTERS+=("${m}")
+    done
+    [ ${#MASTERS[@]} -eq 0 ] && MASTERS=(GluetunVPN)
+    MASTER_CONTAINER="${MASTERS[0]}"
+}
+
+# write_state tells the web UI what the engine runs with: each setting's
+# effective value and where it came from, and the list of masters.
+write_state() {
+    [ "${WEB_UI}" = "true" ] || return 0
+    local k out="" masters=""
+    local v
+    for k in "${SETTING_KEYS[@]}"; do
+        v=${!k}
+        # MASTER_CONTAINER holds only the first master after parse_masters;
+        # report the whole list.
+        [ "${k}" = MASTER_CONTAINER ] && v=$(IFS=,; printf '%s' "${MASTERS[*]}")
+        out+="${out:+,}\"${k}\":{\"value\":$(json_str "${v}"),\"source\":\"${SETTING_SOURCE[$k]}\"}"
+    done
+    for k in "${MASTERS[@]}"; do
+        masters+="${masters:+,}$(json_str "${k}")"
+    done
+    mkdir -p "${RUN_DIR}"
+    printf '{"pid":%s,"updated":"%s","masters":[%s],"settings":{%s}}\n' \
+        "$$" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "${masters}" "${out}" > "${STATE_FILE}.tmp" \
+        && mv "${STATE_FILE}.tmp" "${STATE_FILE}"
+}
+
 # The current id of each master, by name.
 declare -A MASTER_ID
 
@@ -74,6 +205,37 @@ rotate_log() {
             mv "${LOG_FILE}.tmp" "${LOG_FILE}"
         fi
     fi
+    if [ -f "${EVENTS_FILE}" ]; then
+        local events=$(wc -l < "${EVENTS_FILE}" 2>/dev/null || echo 0)
+        if [ "${events}" -gt "${MAX_EVENT_LINES}" ]; then
+            tail -n "${MAX_EVENT_LINES}" "${EVENTS_FILE}" > "${EVENTS_FILE}.tmp"
+            mv "${EVENTS_FILE}.tmp" "${EVENTS_FILE}"
+        fi
+    fi
+}
+
+# emit_event records one step for the web UI's activity view, as a JSON line
+# in EVENTS_FILE. Only with WEB_UI=true; without it CNAF writes nothing extra.
+#   emit_event <step> <state> [target] [key=value ...]
+# PASS_ID groups the events of one pass. Never pass a container's
+# environment values here: the same masking rule as the log applies.
+PASS_ID=""
+emit_event() {
+    [ "${WEB_UI}" = "true" ] || return 0
+    local step=$1 state=$2 target=${3:-} kv detail=""
+    shift 3 2>/dev/null || shift $#
+    for kv in "$@"; do
+        detail+="${detail:+,}$(json_str "${kv%%=*}"):$(json_str "${kv#*=}")"
+    done
+    printf '{"ts":"%s","pass":%s,"master":%s,"step":"%s","state":"%s","target":%s,"detail":{%s}}\n' \
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(json_str "${PASS_ID}")" \
+        "$(json_str "${MASTER_CONTAINER}")" "${step}" "${state}" \
+        "$(json_str "${target}")" "${detail}" >> "${EVENTS_FILE}" 2>/dev/null
+}
+
+# new_pass starts a new group of events.
+new_pass() {
+    PASS_ID="$1-$(date +%s)-${MASTER_CONTAINER}"
 }
 
 # is_compose_container reports whether a container was created by docker
@@ -135,12 +297,14 @@ recreate_compose_dependent() {
 
     if ! valid_compose_name "${PROJECT}" || ! valid_compose_name "${SERVICE}"; then
         log_message "✗ ERROR: ${CONTAINER} has an unusable compose project/service label ('${PROJECT}'/'${SERVICE}'), left untouched"
+        emit_event recreate error "${CONTAINER}" reason="unusable compose labels" kind=compose
         return 1
     fi
     log_message "${CONTAINER} is managed by docker compose (project ${PROJECT}, service ${SERVICE}), recreating it with compose"
 
     if ! docker compose version >/dev/null 2>&1; then
         log_message "✗ ERROR: docker compose is not available inside CNAF, ${CONTAINER} left untouched"
+        emit_event recreate error "${CONTAINER}" reason="docker compose not available" kind=compose
         return 1
     fi
 
@@ -168,9 +332,11 @@ recreate_compose_dependent() {
     if [ "${found}" -eq 0 ]; then
         log_message "✗ ERROR: none of the compose files of ${CONTAINER} are mounted into CNAF (${FILES:-no config_files label}), left untouched"
         log_message "  Mount them read-only at the same path as on the host, e.g. -v /path/to/project:/path/to/project:ro"
+        emit_event recreate error "${CONTAINER}" reason="compose files not mounted" kind=compose
         return 1
     fi
 
+    emit_event create start "${CONTAINER}" kind=compose
     log_message "Executing: docker compose ${ARGS[*]} up -d --no-deps --force-recreate ${SERVICE}"
     docker compose "${ARGS[@]}" up -d --no-deps --force-recreate "${SERVICE}" 2>&1 </dev/null \
         | while IFS= read -r line; do log_message "  compose: ${line}"; done
@@ -183,11 +349,13 @@ recreate_compose_dependent() {
     # be attached to the current master and be running.
     if ! verify_dependent "${CONTAINER}" "${NEW_MASTER_ID:0:12}"; then
         log_message "✗ ERROR: ${CONTAINER} is not attached to the current ${MASTER_CONTAINER} after compose"
+        emit_event recreate error "${CONTAINER}" reason="not attached to the current master after compose" kind=compose
         return 1
     fi
     status=$(docker inspect "${CONTAINER}" --format "{{.State.Status}}" 2>/dev/null)
     if [ "${status}" != "running" ]; then
         log_message "✗ ERROR: ${CONTAINER} was recreated by compose but is ${status:-missing}, not running"
+        emit_event recreate error "${CONTAINER}" reason="${status:-missing} after compose" kind=compose
         return 1
     fi
 
@@ -196,6 +364,7 @@ recreate_compose_dependent() {
         log_message "${CONTAINER} stopped (preserving original state)"
     fi
     log_message "✓ ${CONTAINER} recreated with docker compose"
+    emit_event recreate ok "${CONTAINER}" kind=compose
     return 0
 }
 
@@ -285,13 +454,17 @@ wait_for_master() {
     health=$(master_health)
     if [ -z "${health}" ] && docker inspect "${MASTER_CONTAINER}" >/dev/null 2>&1; then
         log_message "${MASTER_CONTAINER} has no healthcheck, waiting ${RESTART_WAIT_TIME} seconds for it to settle..."
+        emit_event health_wait start "" mode=fixed seconds="${RESTART_WAIT_TIME}"
         sleep "${RESTART_WAIT_TIME}"
+        emit_event health_wait ok "" mode=fixed seconds="${RESTART_WAIT_TIME}"
         return 0
     fi
     log_message "Waiting up to ${MASTER_HEALTH_TIMEOUT} seconds for ${MASTER_CONTAINER} to report healthy..."
+    emit_event health_wait start "" mode=health timeout="${MASTER_HEALTH_TIMEOUT}"
     while [ "${waited}" -lt "${MASTER_HEALTH_TIMEOUT}" ]; do
         if [ "${health}" = "healthy" ]; then
             log_message "✓ ${MASTER_CONTAINER} is healthy (after ${waited} seconds)"
+            emit_event health_wait ok "" mode=health seconds="${waited}"
             return 0
         fi
         sleep 5
@@ -299,6 +472,7 @@ wait_for_master() {
         health=$(master_health)
     done
     log_message "⚠ ${MASTER_CONTAINER} is ${health:-not running} after ${MASTER_HEALTH_TIMEOUT} seconds, going ahead so its dependents are at least attached to it"
+    emit_event health_wait timeout "" mode=health seconds="${MASTER_HEALTH_TIMEOUT}" health="${health:-not running}"
 }
 
 # template_targets_master reports whether a container's Unraid template says
@@ -611,6 +785,7 @@ process_dependent() {
     local CONTAINER_STATE WAS_RUNNING RM_OUTPUT STOP_OUTPUT
 
     log_message "Processing ${CONTAINER}..."
+    emit_event recreate start "${CONTAINER}"
 
     # Checked again right before acting, because the list was made before
     # the wait: Unraid recreates dependents on its own when it updates the
@@ -618,6 +793,7 @@ process_dependent() {
     # name conflicts.
     if joined_current_namespace "${CONTAINER}" "${NEW_MASTER_ID}"; then
         log_message "⊘ ${CONTAINER} is already running on the current ${MASTER_CONTAINER}, left as is"
+        emit_event skip ok "${CONTAINER}" reason="already on the current master"
         return 0
     fi
 
@@ -640,6 +816,7 @@ process_dependent() {
     if [ "${SKIP_COMPOSE_DEPENDENTS}" = "true" ] && is_compose_container ${CONTAINER}; then
         log_message "⊘ ${CONTAINER} is managed by docker compose ($(compose_project_of ${CONTAINER})), left untouched"
         log_message "  CNAF cannot recreate compose containers. Run 'docker compose up -d' for that project, or set network_mode: service:${MASTER_CONTAINER} with depends_on so compose reattaches it itself."
+        emit_event skip warn "${CONTAINER}" reason="managed by docker compose"
         return 0
     fi
 
@@ -650,6 +827,7 @@ process_dependent() {
     if [ ! -f "/templates/my-${CONTAINER}.xml" ]; then
         log_message "⊘ ${CONTAINER} has no Unraid template (my-${CONTAINER}.xml), so CNAF cannot recreate it and leaves it untouched"
         log_message "  Recreate it yourself so it joins the current ${MASTER_CONTAINER}."
+        emit_event skip warn "${CONTAINER}" reason="no Unraid template"
         return 0
     fi
 
@@ -669,11 +847,13 @@ process_dependent() {
         log_message "${CONTAINER} was ${CONTAINER_STATE}, will remain stopped after rebuild"
     fi
 
+    emit_event stop start "${CONTAINER}" was="${CONTAINER_STATE}" restart="${WAS_RUNNING}"
     STOP_OUTPUT=$(docker stop ${CONTAINER} 2>&1) \
         || log_message "  docker stop ${CONTAINER} failed: ${STOP_OUTPUT}"
     if [ "$(docker inspect ${CONTAINER} --format '{{.State.Status}}' 2>/dev/null)" = "running" ]; then
         # Going on would start a second copy next to it.
         log_message "✗ ERROR: ${CONTAINER} is still running after docker stop, left untouched"
+        emit_event recreate error "${CONTAINER}" reason="still running after docker stop"
         return 0
     fi
     # Keep the old container until the new one exists. It used to be
@@ -684,43 +864,65 @@ process_dependent() {
     local BACKUP="${CONTAINER}-cnaf-old" RENAME_OUTPUT
     if docker inspect "${BACKUP}" >/dev/null 2>&1; then
         log_message "✗ ERROR: ${BACKUP} already exists from an earlier failed attempt, so ${CONTAINER} is left untouched. Check both and remove the one you do not need."
+        emit_event recreate error "${CONTAINER}" reason="${BACKUP} already exists"
         return 0
     fi
+    emit_event stop ok "${CONTAINER}"
     local RENAMED=false
     RENAME_OUTPUT=$(docker rename ${CONTAINER} ${BACKUP} 2>&1) && RENAMED=true
+    [ "${RENAMED}" = true ] && emit_event rename ok "${CONTAINER}" backup="${BACKUP}"
     if docker inspect ${CONTAINER} >/dev/null 2>&1; then
         # The name is still taken: the rename failed, or something else
         # recreated the container in the meantime.
         if verify_dependent ${CONTAINER} ${NEW_MASTER_ID:0:12}; then
             log_message "⊘ ${CONTAINER} is already on the current ${MASTER_CONTAINER}, left as is"
+            emit_event skip ok "${CONTAINER}" reason="recreated by something else, already on the current master"
             # If our rename did go through, the old container is now
             # redundant.
             docker rm "${BACKUP}" >/dev/null 2>&1
         elif docker inspect "${BACKUP}" >/dev/null 2>&1; then
             log_message "✗ ERROR: ${CONTAINER} was recreated by something else but is not on the current ${MASTER_CONTAINER}; the previous one is kept as ${BACKUP}"
+            emit_event recreate error "${CONTAINER}" reason="recreated by something else, not on the current master" backup="${BACKUP}"
         else
             log_message "✗ ERROR: could not rename ${CONTAINER} out of the way: ${RENAME_OUTPUT}"
+            emit_event recreate error "${CONTAINER}" reason="could not rename it out of the way"
         fi
         return 0
     fi
 
+    emit_event create start "${CONTAINER}"
     if recreate_container_from_template ${CONTAINER}; then
+        emit_event create ok "${CONTAINER}"
+        local VERIFIED=false
         if verify_dependent ${CONTAINER} ${NEW_MASTER_ID:0:12}; then
-            log_message "✓ ${CONTAINER} recreated successfully!"
+            VERIFIED=true
+            emit_event verify ok "${CONTAINER}"
         else
             log_message "✗ ERROR: ${CONTAINER} was recreated but is not on the current ${MASTER_CONTAINER}"
+            emit_event verify error "${CONTAINER}" reason="not on the current master"
         fi
         if [ "${RENAMED}" = true ]; then
-            RM_OUTPUT=$(docker rm "${BACKUP}" 2>&1) \
-                || log_message "  could not remove the old container ${BACKUP}: ${RM_OUTPUT}"
+            if RM_OUTPUT=$(docker rm "${BACKUP}" 2>&1); then
+                emit_event cleanup ok "${CONTAINER}" backup="${BACKUP}"
+            else
+                log_message "  could not remove the old container ${BACKUP}: ${RM_OUTPUT}"
+                emit_event cleanup warn "${CONTAINER}" backup="${BACKUP}" reason="could not remove the old container"
+            fi
         fi
 
         if [ "$WAS_RUNNING" = false ]; then
             docker stop ${CONTAINER} >/dev/null 2>&1
             log_message "${CONTAINER} stopped (preserving original state)"
         fi
+        if [ "${VERIFIED}" = true ]; then
+            log_message "✓ ${CONTAINER} recreated successfully!"
+            emit_event recreate ok "${CONTAINER}" running="${WAS_RUNNING}"
+        else
+            emit_event recreate error "${CONTAINER}" reason="recreated but not on the current master"
+        fi
         return 0
     fi
+    emit_event create error "${CONTAINER}"
 
     # The recreate failed. A *running* container under the name means
     # something else, usually Unraid's own dependent rebuild, created it
@@ -736,15 +938,19 @@ process_dependent() {
     if [ "$(docker inspect ${CONTAINER} --format '{{.State.Status}}' 2>/dev/null)" = "running" ] \
         && verify_dependent ${CONTAINER} ${NEW_MASTER_ID:0:12}; then
         log_message "⊘ ${CONTAINER} was already recreated by something else, left as is"
+        emit_event skip ok "${CONTAINER}" reason="recreated by something else, already on the current master"
         docker rm "${BACKUP}" >/dev/null 2>&1
         return 0
     fi
     if docker inspect ${CONTAINER} >/dev/null 2>&1; then
         log_message "✗ ERROR: Failed to recreate ${CONTAINER}. The container now called ${CONTAINER} is not on the current ${MASTER_CONTAINER}; the previous one is kept as ${BACKUP}. Remove whichever you do not need."
+        emit_event recreate error "${CONTAINER}" reason="failed, another container took the name" backup="${BACKUP}"
         return 0
     fi
     if docker rename "${BACKUP}" ${CONTAINER} >/dev/null 2>&1; then
         log_message "✗ ERROR: Failed to recreate ${CONTAINER}. The previous container is back in place"
+        emit_event rollback ok "${CONTAINER}"
+        emit_event recreate error "${CONTAINER}" reason="failed, the previous container is back in place"
         if [ "$WAS_RUNNING" = true ]; then
             local START_OUTPUT
             START_OUTPUT=$(docker start ${CONTAINER} 2>&1) \
@@ -752,10 +958,16 @@ process_dependent() {
         fi
     else
         log_message "✗ ERROR: Failed to recreate ${CONTAINER}; the previous container is kept as ${BACKUP}"
+        emit_event rollback error "${CONTAINER}" backup="${BACKUP}"
+        emit_event recreate error "${CONTAINER}" reason="failed, the previous container is kept as ${BACKUP}"
     fi
 }
 
+mkdir -p "${RUN_DIR}"
+rm -f "${RELOAD_FLAG}"
+[ "${WEB_UI}" = "true" ] && mkdir -p "${CONFIG_DIR}"
 log_message "ContainerNetwork AutoFix (CNAF) starting..."
+apply_settings
 if [ ${#MASTERS[@]} -eq 1 ]; then
     log_message "Master Container: ${MASTERS[0]}"
 else
@@ -768,6 +980,13 @@ log_message "Restart Stopped Dependents: ${RESTART_STOPPED_DEPENDENTS}"
 log_message "Skip Compose Dependents: ${SKIP_COMPOSE_DEPENDENTS}"
 log_message "Recreate Compose Dependents: ${RECREATE_COMPOSE_DEPENDENTS}"
 log_message "Fix Stranded On Start: ${FIX_STALE_ON_START}"
+_from_ui=""
+for _k in "${SETTING_KEYS[@]}"; do
+    [ "${SETTING_SOURCE[$_k]}" = ui ] && _from_ui+=" ${_k}"
+done
+[ -n "${_from_ui}" ] && log_message "Set in the web UI:${_from_ui}"
+unset _k _from_ui
+emit_event engine start "" masters="$(IFS=,; printf '%s' "${MASTERS[*]}")"
 rotate_log
 
 # Wait for the masters to be ready with retry logic. CNAF goes on as soon as
@@ -832,9 +1051,11 @@ startup_check() {
     CURRENT_MASTER_ID=$(get_container_id "${MASTER_CONTAINER}")
     MASTER_ID[$MASTER_CONTAINER]=${CURRENT_MASTER_ID}
     if [ -z "${CURRENT_MASTER_ID}" ]; then
-        log_message "⚠ ${MASTER_CONTAINER} is gone again, its dependents are handled when it starts"
+        log_message "⚠ ${MASTER_CONTAINER} is not there, its dependents are handled when it starts"
         return 0
     fi
+    new_pass startup
+    emit_event pass start "" kind=startup
 
     INITIAL_DEPENDENTS=$(get_dependent_containers ${CURRENT_MASTER_ID})
     if [ -n "$INITIAL_DEPENDENTS" ]; then
@@ -842,6 +1063,7 @@ startup_check() {
     else
         log_message "No dependent containers of ${MASTER_CONTAINER} found (yet)"
     fi
+    emit_event scan ok "" dependents="${INITIAL_DEPENDENTS}"
 
     # Containers stranded on a namespace that no longer exists have no
     # network at all, so fixing them at startup can only help: it covers the
@@ -862,13 +1084,16 @@ startup_check() {
     if [ -n "${STARTUP_STALE}" ]; then
         log_message "Stranded containers found at startup: ${STARTUP_STALE}"
         if [ "${FIX_STALE_ON_START}" = "true" ]; then
+            emit_event stranded found "" containers="${STARTUP_STALE}"
             for CONTAINER in ${STARTUP_STALE}; do
                 process_dependent ${CONTAINER} ${CURRENT_MASTER_ID}
             done
         else
             log_message "  FIX_STALE_ON_START=false, leaving them as they are"
+            emit_event stranded warn "" containers="${STARTUP_STALE}" reason="FIX_STALE_ON_START=false"
         fi
     fi
+    emit_event pass ok "" kind=startup
 }
 
 for m in "${MASTERS[@]}"; do
@@ -894,6 +1119,8 @@ handle_master_start() {
     local BROKEN_CONTAINERS STALE_CONTAINERS CONTAINER
 
     log_message "${MASTER_CONTAINER} started"
+    new_pass restart
+    emit_event pass start "" kind=restart
 
     # One pass per restart, not one per start event. Updating the master can
     # start it more than once in quick succession, and each queued event used
@@ -910,12 +1137,14 @@ handle_master_start() {
         while read -r -t 1 name; do
             if [ "${name}" = "${MASTER_CONTAINER}" ]; then
                 FOLDED=$((FOLDED + 1))
-            else
+            elif is_master "${name}"; then
                 queue_master "${name}"
+                emit_event queued ok "${name}"
             fi
         done
         [ "${FOLDED}" -eq 0 ] && break
         log_message "${MASTER_CONTAINER} started ${FOLDED} more time(s) while CNAF waited, handling it all in one pass"
+        emit_event folded ok "" times="${FOLDED}"
         if [ $((SECONDS - PASS_START)) -ge $((MASTER_HEALTH_TIMEOUT * 2)) ]; then
             log_message "⚠ ${MASTER_CONTAINER} keeps restarting, going ahead without waiting any longer"
             break
@@ -929,6 +1158,7 @@ handle_master_start() {
     if [ "$(docker inspect "${MASTER_CONTAINER}" --format '{{.State.Status}}' 2>/dev/null)" != "running" ] \
         || [ -z "$(get_container_id ${MASTER_CONTAINER})" ]; then
         log_message "⚠ ${MASTER_CONTAINER} is not running, leaving its dependents alone until it starts again"
+        emit_event pass error "" kind=restart reason="master is not running"
         return 0
     fi
 
@@ -947,6 +1177,7 @@ handle_master_start() {
         BROKEN_CONTAINERS=$(printf '%s\n' ${BROKEN_CONTAINERS} ${STALE_CONTAINERS} | sort -u | tr '\n' ' ')
     fi
 
+    emit_event scan ok "" dependents="$(printf '%s ' ${BROKEN_CONTAINERS} | sed 's/ *$//')" stranded="${STALE_CONTAINERS}"
     if [ -z "$BROKEN_CONTAINERS" ]; then
         log_message "No broken containers found. All dependent containers may have auto-reconnected."
     else
@@ -959,50 +1190,97 @@ handle_master_start() {
 
     MASTER_ID[$MASTER_CONTAINER]=${NEW_MASTER_ID}
     log_message "All dependent containers of ${MASTER_CONTAINER} processed."
+    emit_event pass ok "" kind=restart
     rotate_log
 }
 
-# Run the events pipeline as a background job so that bash's main thread
-# is free to receive signals. Without this, bash blocks waiting for the
-# foreground pipeline and defers SIGTERM until the pipeline returns,
-# which never happens because docker events runs forever. Result: docker
-# stop has to wait the full --stop-timeout (default 10s) and then SIGKILL.
-#
-# With background + wait, the trap below fires immediately on SIGTERM
-# (because the wait builtin IS signal-interruptible, unlike foreground
-# pipelines), kills the pipeline children, and exits cleanly within ~1s.
-#
-# One docker events stream covers every master: several container filters
-# match any of them. Each line is the name of the master that started.
-EVENT_FILTERS=()
-for m in "${MASTERS[@]}"; do
-    EVENT_FILTERS+=(--filter "container=${m}")
-done
-docker events "${EVENT_FILTERS[@]}" --filter 'event=start' --format '{{.Actor.Attributes.name}}' | while read -r name
-do
-    queue_master "${name}"
-    while [ ${#QUEUE[@]} -gt 0 ]; do
-        m=${QUEUE[0]}
-        QUEUE=("${QUEUE[@]:1}")
-        unset "QUEUED[$m]"
-        handle_master_start "${m}"
+# reload_settings applies settings saved in the web UI. Called between
+# passes only: the watcher stops for a reload when it is idle, never in the
+# middle of recreating a container.
+reload_settings() {
+    local before m id
+    rm -f "${RELOAD_FLAG}"
+    before=$(IFS=,; printf '%s' "${MASTERS[*]}")
+    apply_settings
+    log_message "Settings reloaded from the web UI"
+    PASS_ID=""
+    emit_event reload ok "" masters="$(IFS=,; printf '%s' "${MASTERS[*]}")"
+    if [ "${before}" != "$(IFS=,; printf '%s' "${MASTERS[*]}")" ]; then
+        log_message "Master Containers: ${MASTERS[*]}"
+    fi
+    # Forget masters that were removed.
+    for m in "${!MASTER_ID[@]}"; do
+        is_master "${m}" || unset "MASTER_ID[$m]"
     done
-done &
+    # Check every master as at startup: a master that was added needs its
+    # stranded dependents fixed, and a start event in the moment the watcher
+    # was down would otherwise be missed. startup_check only touches what is
+    # not in its master's current network.
+    for m in "${MASTERS[@]}"; do
+        id=$(get_container_id "${m}")
+        if [ -z "${id}" ]; then
+            unset "MASTER_ID[$m]"
+            log_message "⚠ ${m} not found. It is watched, and its dependents are handled when it starts."
+        else
+            startup_check "${m}"
+        fi
+    done
+    rotate_log
+}
 
-PIPELINE_PID=$!
+# watch_events follows docker start events of the masters and runs a pass for
+# each. One docker events stream covers every master: several container
+# filters match any of them, and each line is the name of the master that
+# started. The stream is read through process substitution rather than a
+# pipe, so a reload can stop docker events directly. While a pass runs,
+# handle_master_start reads the same stream to fold repeated starts.
+# Returns RELOAD_RC when the web UI asked for a reload, 0 when docker events
+# ended.
+watch_events() {
+    local name m rc filters=()
+    for m in "${MASTERS[@]}"; do
+        filters+=(--filter "container=${m}")
+    done
+    while true; do
+        if read -r -t 5 name; then
+            queue_master "${name}"
+            while [ ${#QUEUE[@]} -gt 0 ]; do
+                m=${QUEUE[0]}
+                QUEUE=("${QUEUE[@]:1}")
+                unset "QUEUED[$m]"
+                handle_master_start "${m}"
+            done
+        else
+            rc=$?
+            # 1 is end of stream; above 128 is the timeout.
+            [ "${rc}" -le 128 ] && return 0
+        fi
+        if [ -f "${RELOAD_FLAG}" ]; then
+            kill "$!" 2>/dev/null
+            return "${RELOAD_RC}"
+        fi
+    done < <(exec docker events "${filters[@]}" --filter 'event=start' --format '{{.Actor.Attributes.name}}')
+}
 
-# SIGTERM/SIGINT handler: kill the pipeline subshell, which closes the pipe
-# to docker events, which then dies. Then exit cleanly.
+# SIGTERM/SIGINT handler: stop the watcher and docker events, then exit
+# cleanly. The watcher runs as a background job so that bash's main thread is
+# free to receive signals: a foreground loop would defer SIGTERM until it
+# returns, which never happens, so docker stop would wait the full
+# --stop-timeout and then SIGKILL. The wait builtin is signal-interruptible.
 shutdown_handler() {
-    log_message "Shutdown signal received — stopping event watcher..."
+    log_message "Shutdown signal received, stopping event watcher..."
     kill "$PIPELINE_PID" 2>/dev/null
-    # Also kill any straggling docker events processes (defensive)
-    pkill -P $$ -f "docker events" 2>/dev/null || true
+    pkill -f "^docker events" 2>/dev/null || true
     log_message "CNAF stopped cleanly."
     exit 0
 }
 trap shutdown_handler TERM INT
 
-# wait IS signal-interruptible (unlike foreground pipelines), so SIGTERM
-# will return immediately and trigger shutdown_handler.
-wait "$PIPELINE_PID"
+while true; do
+    watch_events &
+    PIPELINE_PID=$!
+    wait "$PIPELINE_PID"
+    rc=$?
+    [ "${rc}" -eq "${RELOAD_RC}" ] || exit "${rc}"
+    reload_settings
+done
