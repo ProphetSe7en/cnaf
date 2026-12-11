@@ -276,9 +276,15 @@ func (s *Server) handlePutSecuritySettings(w http.ResponseWriter, r *http.Reques
 		b.AuthenticationRequired != cur.AuthenticationRequired ||
 		(!cfg.TrustedNetworksLocked && !sameNetworks(b.TrustedNetworks, cur.TrustedNetworks)) ||
 		(!cfg.TrustedProxiesLocked && !sameProxies(b.TrustedProxies, cur.TrustedProxies))
+	// The answers carry "password" so the page can tell them from an
+	// expired session, which is a plain 401 from the auth middleware.
 	if trustChanged {
-		if b.ConfirmPassword == "" || !s.Auth.VerifyPassword(s.Auth.Username(), b.ConfirmPassword) {
-			writeError(w, http.StatusUnauthorized, "Enter your current password to change who can sign in.")
+		if b.ConfirmPassword == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Enter your current password to change who can sign in.", "password": "required"})
+			return
+		}
+		if !s.Auth.VerifyPassword(s.Auth.Username(), b.ConfirmPassword) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "That is not the current password.", "password": "wrong"})
 			return
 		}
 	}

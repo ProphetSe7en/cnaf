@@ -85,7 +85,7 @@
       <h1 class="page-title">Settings</h1>
       <p class="page-sub">A setting given as a container variable is used as it is and can only be changed in the template.</p>
       <div class="settings-layout">
-        <nav class="settings-sidebar" aria-label="Settings">
+        <nav class="settings-sidebar" aria-label="Settings sections">
           <button type="button" class="settings-tab" data-tab="engine">Engine</button>
           <button type="button" class="settings-tab" data-tab="security">Security</button>
           <button type="button" class="settings-tab" data-tab="about">About</button>
@@ -104,7 +104,7 @@
           <div data-tabpanel="security" hidden>
             <form class="card" id="security-form" novalidate>
               <div class="field">
-                <div><div class="field-label">Login</div><div class="field-help">How the web UI asks for your password.</div></div>
+                <div><label class="field-label" for="sec-mode">Login</label><div class="field-help">How the web UI asks for your password.</div></div>
                 <div><select id="sec-mode">
                   <option value="forms">Login page (recommended)</option>
                   <option value="basic">Browser login prompt</option>
@@ -112,22 +112,22 @@
                 </select></div>
               </div>
               <div class="field">
-                <div><div class="field-label">Login required</div><div class="field-help">Whether devices on your own network must log in too.</div></div>
+                <div><label class="field-label" for="sec-required">Login required</label><div class="field-help">Whether devices on your own network must log in too.</div></div>
                 <div><select id="sec-required">
                   <option value="enabled">For everyone</option>
                   <option value="disabled_for_local_addresses">Not for local addresses</option>
                 </select></div>
               </div>
               <div class="field">
-                <div><div class="field-label">Trusted Networks</div><div class="field-help">Which addresses count as local, comma separated, for example 192.168.1.0/24. Empty means the usual private ranges.</div></div>
+                <div><label class="field-label" for="sec-networks">Trusted Networks</label><div class="field-help">Which addresses count as local, comma separated, for example 192.168.1.0/24. Empty means the usual private ranges.</div></div>
                 <div><input type="text" id="sec-networks" autocomplete="off" spellcheck="false"><div class="field-lock" id="sec-networks-lock" hidden>Set by the TRUSTED_NETWORKS container variable.</div></div>
               </div>
               <div class="field">
-                <div><div class="field-label">Trusted Proxies</div><div class="field-help">Your reverse proxy (SWAG, NPM, Traefik), if CNAF is behind one. Without it, everything through the proxy looks local.</div></div>
+                <div><label class="field-label" for="sec-proxies">Trusted Proxies</label><div class="field-help">Your reverse proxy (SWAG, NPM, Traefik), if CNAF is behind one. Without it, everything through the proxy looks local.</div></div>
                 <div><input type="text" id="sec-proxies" autocomplete="off" spellcheck="false"><div class="field-lock" id="sec-proxies-lock" hidden>Set by the TRUSTED_PROXIES container variable.</div></div>
               </div>
               <div class="field">
-                <div><div class="field-label">Stay logged in</div><div class="field-help">Days before you have to log in again.</div></div>
+                <div><label class="field-label" for="sec-ttl">Stay logged in</label><div class="field-help">Days before you have to log in again.</div></div>
                 <div><input type="number" id="sec-ttl" min="1" max="365"></div>
               </div>
               <div class="form-actions">
@@ -139,15 +139,15 @@
             <form class="card" id="password-form" novalidate>
               <div class="card-head"><span class="card-title">Change password</span></div>
               <div class="field">
-                <div class="field-label">Current password</div>
+                <label class="field-label" for="pw-current">Current password</label>
                 <div><input type="password" id="pw-current" autocomplete="current-password"></div>
               </div>
               <div class="field">
-                <div><div class="field-label">New password</div><div class="field-help">At least 10 characters with two of: upper case, lower case, digit, symbol. Or 16 characters of any kind.</div></div>
+                <div><label class="field-label" for="pw-new">New password</label><div class="field-help">At least 10 characters with two of: upper case, lower case, digit, symbol. Or 16 characters of any kind.</div></div>
                 <div><input type="password" id="pw-new" autocomplete="new-password"></div>
               </div>
               <div class="field">
-                <div class="field-label">New password again</div>
+                <label class="field-label" for="pw-confirm">New password again</label>
                 <div><input type="password" id="pw-confirm" autocomplete="new-password"></div>
               </div>
               <div class="form-actions">

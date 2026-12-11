@@ -108,7 +108,34 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 		md, err := d.Inspect(ctx, m)
 		if errors.Is(err, docker.ErrNotFound) || errors.Is(err, docker.ErrNotAllowed) {
 			// Not there, or a name Docker cannot have: shown as not found,
-			// without taking the other masters down with it.
+			// without taking the other masters down with it. Containers
+			// left on its old network still belong to it when their
+			// template names it (during an update the master is briefly
+			// gone); the engine handles them when it starts.
+			for _, c := range all {
+				name := c.Name()
+				mode := c.HostConfig.NetworkMode
+				if isMaster[name] || !strings.HasPrefix(mode, "container:") || strings.HasSuffix(name, "-cnaf-old") {
+					continue
+				}
+				target := strings.TrimPrefix(mode, "container:")
+				if target != m && (byID[target] || byName[target] || idPrefixExists(all, target)) {
+					continue
+				}
+				if target != m && !templateTargets(templates, name, m) {
+					continue
+				}
+				v.Dependents = append(v.Dependents, DependentView{
+					Name:     name,
+					State:    c.State,
+					Status:   StatusStale,
+					Reason:   "the master is not running",
+					Template: hasTemplate(templates, name),
+					Compose:  c.Labels["com.docker.compose.project"],
+				})
+				claimed[name] = true
+			}
+			sortDependents(v.Dependents)
 			views = append(views, v)
 			continue
 		}
@@ -180,9 +207,7 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 			v.Dependents = append(v.Dependents, dv)
 			claimed[name] = true
 		}
-		sort.Slice(v.Dependents, func(i, j int) bool {
-			return strings.ToLower(v.Dependents[i].Name) < strings.ToLower(v.Dependents[j].Name)
-		})
+		sortDependents(v.Dependents)
 		views = append(views, v)
 	}
 
@@ -205,13 +230,17 @@ func Topology(ctx context.Context, d *docker.Client, masters []string, templates
 			Compose:  c.Labels["com.docker.compose.project"],
 		})
 	}
-	sort.Slice(cutOff, func(i, j int) bool {
-		return strings.ToLower(cutOff[i].Name) < strings.ToLower(cutOff[j].Name)
-	})
+	sortDependents(cutOff)
 	if cutOff == nil {
 		cutOff = []DependentView{}
 	}
 	return views, cutOff, nil
+}
+
+func sortDependents(d []DependentView) {
+	sort.Slice(d, func(i, j int) bool {
+		return strings.ToLower(d[i].Name) < strings.ToLower(d[j].Name)
+	})
 }
 
 func idPrefixExists(all []docker.ContainerSummary, p string) bool {

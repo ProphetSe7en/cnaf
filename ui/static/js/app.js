@@ -38,16 +38,19 @@ async function api(method, path, body) {
     opts.body = JSON.stringify(body);
   }
   const resp = await fetch(path, opts);
-  if (resp.status === 401 && method === 'GET') {
-    window.location.href = '/login';
-    throw new Error('not logged in');
-  }
   const text = await resp.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  // A 401 without CNAF's JSON comes from the login check: the session is
+  // over. One with JSON is a handler asking for the password.
+  if (resp.status === 401 && !(data && data.password)) {
+    window.location.href = '/login';
+    throw new Error('Your session has ended. Log in again.');
+  }
   if (!resp.ok) {
     const err = new Error((data && data.error) || text.trim() || `Request failed (${resp.status})`);
     err.status = resp.status;
+    err.password = data && data.password;
     throw err;
   }
   return data;
@@ -111,7 +114,10 @@ function route() {
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  for (const b of $$('[data-tab]')) b.classList.toggle('active', b.dataset.tab === app.tab);
+  for (const b of $$('[data-tab]')) {
+    b.classList.toggle('active', b.dataset.tab === app.tab);
+    b.setAttribute('aria-selected', String(b.dataset.tab === app.tab));
+  }
   for (const p of $$('[data-tabpanel]')) p.hidden = p.dataset.tabpanel !== app.tab;
   if (app.page === 'overview') loadState();
   if (app.page === 'activity') { loadState(); loadActivity(); }
@@ -128,6 +134,7 @@ async function loadState() {
     if (e.status) showBanner(`Could not read the containers: ${e.message}`, true);
     return;
   }
+  bannerOverride = '';
   $('#version').textContent = app.state.version ? 'v' + app.state.version.replace(/^v/, '') : '';
   $('#about-version').textContent = $('#version').textContent;
   renderBanner();
@@ -156,11 +163,13 @@ function depNote(d, m, settings) {
   if (d.status === 'stale') {
     if (d.reason === 'the master is not running') parts.push(`Waits for ${m.name} to start.`);
     else if (!d.template && !d.compose) parts.push('No Unraid template, so CNAF cannot recreate it.');
+    else if (d.compose && !(settings.RECREATE_COMPOSE_DEPENDENTS && settings.RECREATE_COMPOSE_DEPENDENTS.value === 'true')) parts.push(`${capital(d.reason || 'cut off from the master')}. CNAF leaves docker compose containers alone: bring project ${d.compose} up again.`);
+    else if (settings.FIX_STALE_ON_START && settings.FIX_STALE_ON_START.value === 'false') parts.push(`${capital(d.reason || 'cut off from the master')}. CNAF fixes it the next time ${m.name} starts.`);
     else parts.push(`${capital(d.reason || 'cut off from the master')}. CNAF fixes it the next time ${m.name} or CNAF starts.`);
   } else if (d.status === 'stopped') {
     parts.push(restartStopped ? `Started again when ${m.name} restarts.` : `Stays stopped when ${m.name} restarts.`);
   }
-  if (d.compose) parts.push(`docker compose project ${d.compose}.`);
+  if (d.compose && d.status !== 'stale') parts.push(`docker compose project ${d.compose}.`);
   else if (!d.template && d.status !== 'stale') parts.push('No Unraid template: CNAF leaves it alone.');
   return el('div', { class: 'dep-note' }, badge, parts.join(' '));
 }
@@ -258,11 +267,13 @@ function passRows(p) {
         byTarget.set(e.target, r);
         rows.push(r);
       }
+      if (d.kind === 'compose') r.compose = true;
       if (e.step === 'skip') { r.state = e.state === 'warn' ? 'warn' : 'skip'; r.note = `Skipped: ${d.reason || ''}`; }
       else if (e.step === 'recreate' && e.state === 'ok') { r.state = 'ok'; r.note = d.kind === 'compose' ? 'Recreated with docker compose' : (d.running === 'false' ? 'Recreated, left stopped as it was' : 'Recreated'); }
       else if (e.step === 'recreate' && e.state === 'error') { r.state = 'error'; r.note = capital(d.reason || 'failed'); }
       else if (e.step === 'rollback') r.stages.rollback = e.state;
-      else if (STAGES.includes(e.step)) r.stages[e.step] = e.state === 'start' ? 'busy' : e.state;
+      else if (STAGES.includes(e.step) && !r.compose) r.stages[e.step] = e.state === 'start' ? 'busy' : e.state;
+      if (r.compose && r.state === 'busy') r.note = 'Recreating with docker compose';
       continue;
     }
     const row = stepRow(e, p);
@@ -276,7 +287,14 @@ function passRows(p) {
     rows.push(row);
   }
   // Once the pass has ended nothing is still busy.
-  if (p.state !== 'running') for (const r of rows) if (r.state === 'busy') r.state = p.state === 'interrupted' ? 'warn' : 'ok';
+  if (p.state !== 'running') {
+    const end = p.state === 'interrupted' ? 'warn' : 'ok';
+    for (const r of rows) {
+      if (r.state === 'busy') r.state = end;
+      if (r.icon === 'busy') r.icon = end;
+      for (const k of Object.keys(r.stages || {})) if (r.stages[k] === 'busy') r.stages[k] = end;
+    }
+  }
   return rows;
 }
 
@@ -427,11 +445,13 @@ function addLogLine(line) {
   app.logLines.push(line);
   const view = $('#log-view');
   const stick = $('#log-follow').checked && atBottom(view);
-  if (app.logLines.length > LOG_MAX) {
+  if (app.logLines.length > LOG_MAX + 500) {
+    // Trim in batches and draw again, so a filter keeps the right lines.
     app.logLines.splice(0, app.logLines.length - LOG_MAX);
-    if (view.firstChild) view.firstChild.remove();
+    renderLog();
+  } else if (logMatches(line)) {
+    view.append(el('div', { class: `log-line ${logClass(line)}`, text: line }));
   }
-  if (logMatches(line)) view.append(el('div', { class: `log-line ${logClass(line)}`, text: line }));
   if (stick) scrollLogToEnd();
 }
 
@@ -454,7 +474,7 @@ const ENGINE_FIELDS = {
   MASTER_CONTAINER: { label: 'Master containers', type: 'text', help: 'The VPN or other container the others share a network with. Several are allowed, separated by commas. Names are case sensitive.' },
   MASTER_HEALTH_TIMEOUT: { label: 'Wait for healthy', type: 'number', unit: 'seconds', help: 'When the master has a healthcheck, CNAF waits until it is healthy, at most this long. Then it goes ahead anyway.' },
   RESTART_WAIT_TIME: { label: 'Wait after start', type: 'number', unit: 'seconds', help: 'For a master without a healthcheck: how long to wait after it starts.' },
-  RESTART_STOPPED_DEPENDENTS: { label: 'Start stopped containers', type: 'bool', help: 'Also start containers that were stopped when the master restarted. CNAF never starts a container that stopped on its own.' },
+  RESTART_STOPPED_DEPENDENTS: { label: 'Start stopped containers', type: 'bool', help: 'When the master restarts, also start its containers that were stopped at that moment, including ones you stopped on purpose. Off: they stay stopped.' },
   FIX_STALE_ON_START: { label: 'Repair at startup', type: 'bool', help: 'When CNAF starts, fix containers that lost their network while it was not running. Off: only list them in the log.' },
   RECREATE_COMPOSE_DEPENDENTS: { label: 'Recreate compose containers', type: 'bool', help: 'Recreate docker compose containers with docker compose. Needs the compose files mounted.' },
   SKIP_COMPOSE_DEPENDENTS: { label: 'Leave compose containers alone', type: 'bool', help: 'When the option above is off: leave docker compose containers alone and log which project to bring up.' },
@@ -567,6 +587,7 @@ function askPassword(text) {
     const modal = $('#confirm-modal');
     const form = $('#confirm-form');
     const input = $('#confirm-password');
+    const back = document.activeElement;
     $('#confirm-text').textContent = text;
     input.value = '';
     modal.hidden = false;
@@ -576,11 +597,21 @@ function askPassword(text) {
       form.removeEventListener('submit', onSubmit);
       $('#confirm-cancel').removeEventListener('click', onCancel);
       document.removeEventListener('keydown', onKey);
+      if (back && back.focus) back.focus();
       resolve(val);
     };
     const onSubmit = (ev) => { ev.preventDefault(); done(input.value); };
     const onCancel = () => done(null);
-    const onKey = (ev) => { if (ev.key === 'Escape') done(null); };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') { done(null); return; }
+      // Keep Tab inside the dialog.
+      if (ev.key === 'Tab') {
+        const f = $$('input, button', form);
+        const first = f[0], last = f[f.length - 1];
+        if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      }
+    };
     form.addEventListener('submit', onSubmit);
     $('#confirm-cancel').addEventListener('click', onCancel);
     document.addEventListener('keydown', onKey);
@@ -599,7 +630,10 @@ function initSecurityForm() {
       sessionTtlDays: parseInt($('#sec-ttl').value, 10) || 0,
     };
     setMsg(msg, 'Saving…');
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let prompt = body.authentication === 'none'
+      ? 'Turning login off lets anyone who can reach this page change CNAF. Enter your current password to confirm.'
+      : 'This change affects who can open CNAF. Enter your current password to confirm.';
+    for (;;) {
       try {
         const r = await api('PUT', '/api/settings/security', body);
         app.security = r.security;
@@ -608,11 +642,10 @@ function initSecurityForm() {
         setMsg(msg, 'Saved.', 'ok');
         return;
       } catch (e) {
-        // A change to who can sign in needs the password: ask once and retry.
-        if (e.status === 401 && !body.confirmPassword) {
-          const pw = await askPassword(body.authentication === 'none'
-            ? 'Turning login off lets anyone who can reach this page change CNAF. Enter your current password to confirm.'
-            : 'This change affects who can open CNAF. Enter your current password to confirm.');
+        // A change to who can sign in needs the password. Ask until it is
+        // right or cancelled; the server limits the attempts.
+        if (e.password) {
+          const pw = await askPassword(e.password === 'wrong' ? 'That is not the current password. Try again.' : prompt);
           if (pw === null) { setMsg(msg, 'Not saved.'); return; }
           body.confirmPassword = pw;
           continue;
@@ -698,9 +731,23 @@ function setLive(kind, text) {
 const refreshActivity = debounce(() => { if (app.page === 'activity') loadActivity(); }, 300);
 const refreshState = debounce(() => { if (app.page === 'overview' || app.page === 'activity') loadState(); }, 1500);
 
+let streamWasOpen = false;
+
 function connectStream() {
   const es = new EventSource('/api/stream');
-  es.addEventListener('open', () => setLive('live', 'Live'));
+  let opened = false;
+  es.addEventListener('open', () => {
+    setLive('live', 'Live');
+    // After a reconnect, fetch what was written while the stream was down.
+    if (opened || streamWasOpen) {
+      logLoaded = false;
+      if (app.page === 'log') loadLog();
+      refreshActivity();
+      refreshState();
+    }
+    opened = true;
+    streamWasOpen = true;
+  });
   es.addEventListener('error', () => {
     setLive('warn', 'Reconnecting');
     // A closed stream may mean the session ended: a plain request finds out
