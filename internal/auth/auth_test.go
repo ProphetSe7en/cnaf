@@ -133,7 +133,7 @@ func TestSetupTwiceFails(t *testing.T) {
 
 func TestLoad_MalformedFileFailsLoud(t *testing.T) {
 	cfg := testConfig(t)
-	// Write garbage to auth.json — attacker-corrupted state.
+	// Write garbage to auth.json: attacker-corrupted state.
 	if err := os.WriteFile(cfg.AuthFilePath, []byte("not json"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestIsPublic(t *testing.T) {
 		// Sub-paths under documented prefixes
 		{"/static/main.js", true, "static file"},
 		{"/setup/step2", true, "setup substep"},
-		// Must NOT be public — catches #1 bypass
+		// Must NOT be public: catches #1 bypass
 		{"/loginzzz", false, "loginzzz must NOT match /login prefix"},
 		{"/login-hack", false, "login-hack must NOT match"},
 		{"/logout-backdoor", false, "logout-backdoor must NOT match"},
@@ -390,7 +390,7 @@ func TestMiddleware_LocalAddressBypass(t *testing.T) {
 }
 
 func TestMiddleware_CGNNotLocal(t *testing.T) {
-	// Carrier-grade NAT (100.64/10, Tailscale range) — explicitly NOT auth-bypassed.
+	// Carrier-grade NAT (100.64/10, Tailscale range): explicitly NOT auth-bypassed.
 	s := NewStore(testConfig(t))
 	_ = s.Setup("admin", "Password12")
 	h := s.Middleware(okHandler())
@@ -536,7 +536,7 @@ func TestMiddleware_NoneMode(t *testing.T) {
 }
 
 func TestValidateConfig_NoneAccepted(t *testing.T) {
-	// The env-var gate was removed — Radarr-parity UX puts the guardrails
+	// The env-var gate was removed: Radarr-parity UX puts the guardrails
 	// in the UI (type-to-confirm modal + persistent red banner + 60s log
 	// warning). ValidateConfig should accept ModeNone unconditionally.
 	cfg := DefaultConfig()
@@ -559,7 +559,7 @@ func TestValidateConfig_OtherModesAlwaysValid(t *testing.T) {
 
 func TestValidateConfig_RejectsUnknownMode(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.Mode = "forMs" // typo — wrong case
+	cfg.Mode = "forMs" // typo: wrong case
 	if err := ValidateConfig(cfg); err == nil {
 		t.Error("expected rejection of unknown mode (typo)")
 	}
@@ -620,7 +620,7 @@ func TestIsRequestFromTrustedProxy(t *testing.T) {
 func TestIsRequestFromTrustedProxy_CIDR(t *testing.T) {
 	// CIDR trust at the auth layer. A user with TRUSTED_PROXIES=
 	// 172.19.0.0/24 (e.g. Docker bridge) should have ANY peer in
-	// that range count as a trusted proxy — without listing each
+	// that range count as a trusted proxy: without listing each
 	// container IP. Locks the .Contains(peer) behaviour added in
 	// commit 487f5ec8.
 	cfg := testConfig(t)
@@ -632,14 +632,14 @@ func TestIsRequestFromTrustedProxy_CIDR(t *testing.T) {
 	s := NewStore(cfg)
 
 	r := httptest.NewRequest("GET", "/", nil)
-	// Two arbitrary IPs in the CIDR — both should count as trusted.
+	// Two arbitrary IPs in the CIDR: both should count as trusted.
 	for _, addr := range []string{"172.19.0.55:5555", "172.19.0.200:5555"} {
 		r.RemoteAddr = addr
 		if !s.IsRequestFromTrustedProxy(r) {
 			t.Errorf("expected true for peer %s in CIDR 172.19.0.0/24", addr)
 		}
 	}
-	// IP just outside the CIDR — not trusted.
+	// IP just outside the CIDR: not trusted.
 	r.RemoteAddr = "172.19.1.5:5555"
 	if s.IsRequestFromTrustedProxy(r) {
 		t.Error("expected false for peer 172.19.1.5 outside CIDR 172.19.0.0/24")
@@ -703,7 +703,7 @@ func TestVerifyPassword_TimingEqualization(t *testing.T) {
 	_ = s.VerifyPassword("admin", "wrong-password-here")
 	knownUserBadPwDuration := time.Since(t0)
 
-	// Both must take real bcrypt time (> 50ms at cost 12 — generous bound).
+	// Both must take real bcrypt time (> 50ms at cost 12: generous bound).
 	if unknownUserDuration < 50*time.Millisecond {
 		t.Errorf("unknown user verify took %v, expected > 50ms (dummy hash must be real bcrypt)", unknownUserDuration)
 	}
@@ -711,7 +711,7 @@ func TestVerifyPassword_TimingEqualization(t *testing.T) {
 		t.Errorf("wrong pw verify took %v, expected > 50ms", knownUserBadPwDuration)
 	}
 
-	// Timing must be within a factor of 10 of each other (generous — CI noise).
+	// Timing must be within a factor of 10 of each other (generous: CI noise).
 	ratio := float64(unknownUserDuration) / float64(knownUserBadPwDuration)
 	if ratio > 10 || ratio < 0.1 {
 		t.Errorf("timing ratio unknown/known = %.2f (want within 10x); unknown=%v known=%v",

@@ -667,7 +667,7 @@ recreate_container_from_template() {
         DOCKER_CMD="${DOCKER_CMD} -l net.unraid.docker.project='${PROJECT}'"
     fi
 
-    # Add network — but skip if EXTRA_PARAMS already specifies one.
+    # Add network, but skip if EXTRA_PARAMS already specifies one.
     #
     # Unraid templates that route a container through a VPN container
     # commonly carry both `<Network>none</Network>` AND a `--net=container:X`
@@ -675,7 +675,7 @@ recreate_container_from_template() {
     # only the ExtraParams value; CNAF used to emit both, producing a
     # docker run with two `--net=` flags.
     #
-    # On Docker ≤ 23 this was a silent "last wins" — broken-looking but
+    # On Docker ≤ 23 this was a silent "last wins": broken-looking but
     # functional. On Docker 24+ (which ships with current Unraid releases)
     # the daemon validates and returns exit code 125 even though the
     # container ID has already been allocated. The container ends up in
@@ -687,7 +687,7 @@ recreate_container_from_template() {
     # whitespace, so it doesn't false-positive on tokens like `--net-alias`.
     if [ -n "$NETWORK" ]; then
         if echo "$EXTRA_PARAMS" | grep -qE '(^|[[:space:]])--net(work)?(=|[[:space:]])'; then
-            log_message "Network field present but ExtraParams contains --net/--network — using ExtraParams value (avoids duplicate --net flag)"
+            log_message "Network field present but ExtraParams contains --net/--network: using ExtraParams value (avoids duplicate --net flag)"
         else
             DOCKER_CMD="${DOCKER_CMD} --net='${NETWORK}'"
         fi
@@ -703,7 +703,7 @@ recreate_container_from_template() {
     # (Bug C fix). Logic for Path/Variable/Port/Label is identical to upstream.
     #
     # NOTE: This count() call deliberately does NOT use xml_get / the sed
-    # decoding pipeline. count() returns a number, not a string — entity
+    # decoding pipeline. count() returns a number, not a string: entity
     # decoding would be a no-op at best and a parse error at worst.
     local config_count=$(xmlstarlet sel -t -v "count(/Container/Config)" "${TEMPLATE}" 2>/dev/null)
     [ -z "$config_count" ] && config_count=0
@@ -750,7 +750,7 @@ recreate_container_from_template() {
                 ;;
             "Device")
                 # Hardware passthrough: GPU (/dev/dri), DVB tuners, USB.
-                # Bug C fix — upstream had no Device case.
+                # Bug C fix: upstream had no Device case.
                 DOCKER_CMD="${DOCKER_CMD} --device='${value}'"
                 ;;
         esac

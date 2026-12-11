@@ -330,11 +330,11 @@ func TestCSRFMiddleware_MalformedCookie_Rejected(t *testing.T) {
 	// ConstantTimeCompare (they're equal). Our implementation does not
 	// enforce minimum length at verify time, relying on the cookie being
 	// generated at exactly csrfTokenBytes*2. An attacker controlling the
-	// cookie value would still need JS access to read it — but via XSS
+	// cookie value would still need JS access to read it, but via XSS
 	// that bar is already crossed. Flagging this case in tests for
 	// awareness, accepting the current behavior.
 	if w.Code != 200 {
-		t.Logf("short matching token: code %d (200 expected — matched cookie+header)", w.Code)
+		t.Logf("short matching token: code %d (200 expected: matched cookie+header)", w.Code)
 	}
 }
 

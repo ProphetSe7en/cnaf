@@ -9,7 +9,7 @@
 //
 // Auth is enforced via HTTP middleware that runs before any handler.
 // Every request is classified as AuthPublic (no auth ever) or AuthRequired
-// (default — needs session cookie, valid Basic header, API key, or
+// (default: needs session cookie, valid Basic header, API key, or
 // local-address bypass).
 //
 // Known limitation: Basic auth mode performs a bcrypt verify on every
@@ -70,7 +70,7 @@ type Requirement string
 
 const (
 	RequireAll      Requirement = "enabled"                       // every request needs auth
-	RequireExtLocal Requirement = "disabled_for_local_addresses" // default — LAN skips
+	RequireExtLocal Requirement = "disabled_for_local_addresses" // default: LAN skips
 )
 
 // Config carries the subset of app config that auth cares about.
@@ -80,13 +80,13 @@ type Config struct {
 	TrustedProxies   []*net.IPNet
 	// TrustedNetworks is the user-curated list of IPs/CIDRs that bypass auth
 	// when Requirement == RequireExtLocal. Empty means: fall back to the
-	// hardcoded default (loopback + RFC1918 + link-local + ULA — Radarr
+	// hardcoded default (loopback + RFC1918 + link-local + ULA: Radarr
 	// parity). When non-empty, ONLY these networks bypass (plus loopback,
 	// always included implicitly so healthchecks work).
 	TrustedNetworks  []*net.IPNet
 	// TrustedNetworksLocked / TrustedProxiesLocked are true when the value
 	// came from an environment variable (TRUSTED_NETWORKS / TRUSTED_PROXIES
-	// at process start). Env-locked fields cannot be changed via the UI —
+	// at process start). Env-locked fields cannot be changed via the UI;
 	// save attempts are rejected with a clear error. Rationale: a UI-takeover
 	// attacker (session-hijack, local-bypass peer) cannot expand the trust
 	// boundary without host-level access. Set the env vars in the Unraid
@@ -101,7 +101,7 @@ type Config struct {
 	TrustedProxiesRaw  string
 	SessionTTL       time.Duration
 	AuthFilePath     string // default /config/auth.json
-	SessionsFilePath string // default /config/sessions.json — survives container restart
+	SessionsFilePath string // default /config/sessions.json: survives container restart
 	MaxSessions      int    // cap on concurrent sessions; 0 → 10000
 }
 
@@ -150,7 +150,7 @@ type Store struct {
 }
 
 // NewStore creates a Store with the given config. Credentials are loaded
-// lazily from disk — call Load() explicitly if you want an early error.
+// lazily from disk: call Load() explicitly if you want an early error.
 func NewStore(cfg Config) *Store {
 	if cfg.MaxSessions <= 0 {
 		cfg.MaxSessions = 10000
@@ -162,14 +162,14 @@ func NewStore(cfg Config) *Store {
 }
 
 // Load reads /config/auth.json if present. Returns (exists, error).
-// A missing file is not an error — it's the signal that first-run setup
-// is required. A malformed file IS an error — we refuse to silently
+// A missing file is not an error: it's the signal that first-run setup
+// is required. A malformed file IS an error: we refuse to silently
 // treat it as "unconfigured" to prevent an attacker with file-write
 // access from triggering a setup-wizard reset.
 //
 // Also loads /config/sessions.json if present so existing session cookies
 // survive container restarts within their TTL. Sessions file errors are
-// logged but non-fatal — worst case users re-login.
+// logged but non-fatal: worst case users re-login.
 func (s *Store) Load() (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,7 +192,7 @@ func (s *Store) Load() (bool, error) {
 	s.creds = &c
 	s.loaded = true
 
-	// Best-effort sessions restore. Don't fail Load on errors here — the
+	// Best-effort sessions restore. Don't fail Load on errors here: the
 	// sessions file is purely a UX convenience; worst case users re-login.
 	s.loadSessionsLocked()
 
@@ -256,7 +256,7 @@ func (s *Store) persistSessionsLocked() {
 		entries = append(entries, sessionFileEntry{ID: id, Expiry: e.expiry, Created: e.created})
 	}
 	path := s.cfg.SessionsFilePath
-	// Write off the critical path. Don't wait for it to finish — eventual
+	// Write off the critical path. Don't wait for it to finish: eventual
 	// consistency is fine; worst case a restart drops the last few seconds
 	// of sessions (user re-logs in).
 	safeGoAuth("writeSessionsSnapshot", func() {
@@ -266,7 +266,7 @@ func (s *Store) persistSessionsLocked() {
 
 // writeSessionsSnapshot is a method (not a free function) so it can take
 // persistMu. Two concurrent logins/logouts would otherwise spawn two
-// goroutines both writing sessions.json.tmp — the second truncates the
+// goroutines both writing sessions.json.tmp: the second truncates the
 // first's partial write, or their renames race.
 func (s *Store) writeSessionsSnapshot(path string, entries []sessionFileEntry) {
 	data, err := json.Marshal(entries)
@@ -277,7 +277,7 @@ func (s *Store) writeSessionsSnapshot(path string, entries []sessionFileEntry) {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	tmp := path + ".tmp"
-	// O_TRUNC acceptable for sessions file — no secret material, atomic-ish
+	// O_TRUNC acceptable for sessions file: no secret material, atomic-ish
 	// write via tmp+rename is sufficient, no need for O_EXCL here.
 	if err := os.WriteFile(tmp, data, 0600); err != nil {
 		log.Printf("auth: write sessions tmp: %v", err)
@@ -470,7 +470,7 @@ func (s *Store) ChangePassword(oldPw, newPw string) error {
 	if s.creds == nil {
 		return errors.New("auth not configured")
 	}
-	// Verify old password BEFORE we do any work. Not equalizing timing here —
+	// Verify old password BEFORE we do any work. Not equalizing timing here:
 	// the user is already authenticated to reach this endpoint (middleware
 	// requires session/API key/local bypass), so timing-based enumeration
 	// is not the concern. What we're preventing is session-hijack escalation
@@ -488,7 +488,7 @@ func (s *Store) ChangePassword(oldPw, newPw string) error {
 		return err
 	}
 	s.creds = &newCreds
-	// Invalidate every session — user must re-login, plus any stolen cookies
+	// Invalidate every session: user must re-login, plus any stolen cookies
 	// become dead. The caller (HTTP handler) creates a fresh session for the
 	// current request so the user isn't logged out on success.
 	s.sessions = make(map[string]sessionEntry)
@@ -524,13 +524,13 @@ func (s *Store) Config() Config {
 // UpdateConfig atomically replaces the live auth config. Use after the
 // user saves changes to AUTHENTICATION / AUTHENTICATION_REQUIRED /
 // TRUSTED_PROXIES / SESSION_TTL_DAYS through the UI so changes take
-// effect immediately — no container restart needed.
+// effect immediately: no container restart needed.
 //
 // The new config must pass ValidateConfig; if it fails, the old config
 // is kept and an error returned (so a bad UI submission can't break
 // auth on a running server).
 //
-// Does NOT invalidate existing sessions — users stay logged in across
+// Does NOT invalidate existing sessions: users stay logged in across
 // config updates. If you specifically want to kick all sessions (e.g.
 // lowering SessionTTL dramatically), call this followed by a sessions
 // reset separately.
@@ -552,7 +552,7 @@ func (s *Store) UpdateConfig(cfg Config) error {
 	cfg.TrustedNetworksRaw = s.cfg.TrustedNetworksRaw
 	cfg.TrustedProxiesRaw = s.cfg.TrustedProxiesRaw
 	// If locked, also force the parsed values back to the env-derived state
-	// — defense in depth against C1-style callers that forgot the lock guard.
+	// Defense in depth against C1-style callers that forgot the lock guard.
 	if s.cfg.TrustedNetworksLocked {
 		cfg.TrustedNetworks = s.cfg.TrustedNetworks
 	}
@@ -654,7 +654,7 @@ func validateUsername(u string) error {
 // digit, symbol}. Passphrases of 16+ chars skip the class rule entirely
 // (a long unique phrase has more entropy than a short one with two
 // classes). Rejects passwords longer than 72 bytes to remove the
-// length-oracle side-channel — bcrypt silently truncates at 72, so a
+// length-oracle side-channel: bcrypt silently truncates at 72, so a
 // 100-byte password matching the first 72 bytes of the stored hash
 // would silently succeed; we refuse such passwords explicitly instead.
 func validatePassword(pw string) error {
@@ -727,7 +727,7 @@ func init() {
 // publicExact is a set of paths that are always treated as public.
 // /api/health is included so Docker / Kubernetes / Uptime-Kuma-style
 // healthchecks work regardless of auth configuration. The endpoint
-// returns only a liveness signal — no data, no enumeration risk.
+// returns only a liveness signal: no data, no enumeration risk.
 var publicExact = map[string]struct{}{
 	"/login":            {},
 	"/logout":           {},
@@ -787,7 +787,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 		// the RLock and returns a value copy.
 		cfg := s.Config()
 
-		// Mode "none" — all requests pass (startup validated I_UNDERSTAND).
+		// Mode "none": all requests pass (startup validated I_UNDERSTAND).
 		if cfg.Mode == ModeNone {
 			next.ServeHTTP(w, r)
 			return
@@ -816,7 +816,7 @@ func (s *Store) Middleware(next http.Handler) http.Handler {
 					next.ServeHTTP(w, r)
 					return
 				}
-				// Expired/invalid cookie — clear it so the browser doesn't keep sending.
+				// Expired/invalid cookie: clear it so the browser doesn't keep sending.
 				http.SetCookie(w, &http.Cookie{
 					Name:     SessionCookieName,
 					Value:    "",
@@ -941,7 +941,7 @@ func (s *Store) IsLocalAddress(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
-	// Loopback always bypasses — Docker healthchecks, localhost admin
+	// Loopback always bypasses: Docker healthchecks, localhost admin
 	// tooling etc. never need to authenticate against us.
 	if ip.IsLoopback() {
 		return true

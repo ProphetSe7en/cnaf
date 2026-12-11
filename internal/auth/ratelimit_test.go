@@ -127,7 +127,7 @@ func TestRateLimit_PrunesExpiredEntries(t *testing.T) {
 }
 
 // TestRateLimit_ConcurrentAccess hammers allow() from multiple
-// goroutines on the same IP to verify mutex correctness — no race,
+// goroutines on the same IP to verify mutex correctness: no race,
 // no count corruption, total allows == maxAttempts (rest blocked).
 func TestRateLimit_ConcurrentAccess(t *testing.T) {
 	rl := newRateLimiter(rateLimitConfig{maxAttempts: 10, window: time.Minute})
@@ -217,7 +217,7 @@ func TestRateLimit_Sweep(t *testing.T) {
 
 	// Insert 3 IPs, then directly age them out via the lock + manual
 	// timestamp manipulation. (The sweep ticker is bounded at 1 minute
-	// so we can't wait for a real sweep cycle in a unit test — instead
+	// so we can't wait for a real sweep cycle in a unit test; instead
 	// we validate sweep() in isolation.)
 	rl.allow("192.0.2.100")
 	rl.allow("192.0.2.101")
@@ -246,7 +246,7 @@ func TestRateLimit_Sweep(t *testing.T) {
 	}
 }
 
-// TestRateLimit_DegenerateConfig — defense in depth. Production code
+// TestRateLimit_DegenerateConfig: defense in depth. Production code
 // hardcodes authRateLimit = {5, 1min}, but a future change might tune
 // it. Verify the limiter doesn't crash or misbehave on zero values
 // (would be a footgun if anyone tunes via env-var later).
@@ -299,7 +299,7 @@ func TestClientIPForRateLimit_TrustedProxy(t *testing.T) {
 	}
 }
 
-// TestClientIPForRateLimit_NoXFF — when XFF is absent and trusted proxy
+// TestClientIPForRateLimit_NoXFF: when XFF is absent and trusted proxy
 // is configured, falls back to RemoteAddr. Defensive against header
 // stripping or non-proxy direct connections.
 func TestClientIPForRateLimit_NoXFF(t *testing.T) {

@@ -21,15 +21,15 @@ import (
 //
 // Why this works: an attacker-controlled site (evil.com) can cause the
 // user's browser to send requests to our origin with the session cookie
-// attached (via form submission, image src, fetch mode:no-cors, etc.) —
+// attached (via form submission, image src, fetch mode:no-cors, etc.),
 // but JavaScript on evil.com cannot read cookies set by our origin (same-
 // origin policy), so it cannot include a matching header or form field.
 //
 // Requests authenticated via a VALID API key (X-Api-Key header or
-// ?apikey= query) bypass CSRF — those are programmatic, not browser-
+// ?apikey= query) bypass CSRF: those are programmatic, not browser-
 // driven, so the CSRF attack model doesn't apply. Note: only a valid
 // key bypasses. A request that merely SETS an X-Api-Key header with an
-// arbitrary value does not — that would have been an attacker's trick
+// arbitrary value does not: that would have been an attacker's trick
 // to bypass CSRF without actually holding a valid key.
 //
 // NOTE: these are methods on Store (not package-level functions) so they
@@ -46,7 +46,7 @@ const (
 
 // EnsureCSRFCookie returns the CSRF token for this browser session,
 // setting a fresh cookie if none exists. Call on any GET/HEAD/OPTIONS
-// that reaches a handler — the token is then available to JS and HTML
+// that reaches a handler: the token is then available to JS and HTML
 // templates for inclusion in subsequent mutating requests.
 //
 // Secure flag: set when the request arrived over TLS directly OR via a
@@ -91,7 +91,7 @@ func (s *Store) CSRFMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// VALID API-key requests bypass CSRF. Key must actually verify —
+		// VALID API-key requests bypass CSRF. Key must actually verify:
 		// an attacker setting a bogus X-Api-Key header to bypass the
 		// CSRF check doesn't work: they don't hold the real key.
 		if apiKey := extractAPIKey(r); apiKey != "" && s.VerifyAPIKey(apiKey) {
@@ -102,7 +102,7 @@ func (s *Store) CSRFMiddleware(next http.Handler) http.Handler {
 		// Double-submit verification.
 		cookie, err := r.Cookie(CSRFCookieName)
 		if err != nil || cookie.Value == "" {
-			http.Error(w, "CSRF cookie missing — refresh the page and try again", http.StatusForbidden)
+			http.Error(w, "CSRF cookie missing: refresh the page and try again", http.StatusForbidden)
 			return
 		}
 		var submitted string
@@ -126,11 +126,11 @@ func (s *Store) CSRFMiddleware(next http.Handler) http.Handler {
 
 // SecurityHeadersMiddleware sets basic security headers on every response.
 // Each header targets a specific well-understood attack class; none of
-// them break legitimate browser behavior for our UI. Stateless — not
+// them break legitimate browser behavior for our UI. Stateless: not
 // a Store method.
 func SecurityHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Prevent our pages from being iframe'd — blocks clickjacking.
+		// Prevent our pages from being iframe'd: blocks clickjacking.
 		w.Header().Set("X-Frame-Options", "DENY")
 		// Prevent MIME-type confusion attacks (browser sniffing JS out of
 		// a file that's served as text/plain, etc.).

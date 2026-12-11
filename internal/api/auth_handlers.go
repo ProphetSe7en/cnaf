@@ -3,7 +3,7 @@ package api
 // HTTP handlers for the auth surface: setup wizard, login page, logout,
 // status endpoint, and API-key regeneration.
 //
-// These handlers are intentionally minimal — server-rendered HTML with
+// These handlers are intentionally minimal: server-rendered HTML with
 // inline CSS. The goal is to work reliably from a fresh install with
 // zero frontend build step. Styling mirrors the existing dark theme of
 // the main CNAF UI for visual consistency.
@@ -177,7 +177,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
 </html>`))
 
 func (h *AuthHandlers) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	// Not configured yet — force setup first.
+	// Not configured yet: force setup first.
 	if !h.Store.IsConfigured() {
 		http.Redirect(w, r, "/setup", http.StatusFound)
 		return
@@ -209,7 +209,7 @@ func (h *AuthHandlers) handleLoginSubmit(w http.ResponseWriter, r *http.Request)
 	password := r.FormValue("password")
 
 	if !h.Store.VerifyPassword(username, password) {
-		// Generic error — do not distinguish "wrong user" from "wrong pw".
+		// Generic error: do not distinguish "wrong user" from "wrong pw".
 		h.renderLoginError(w, r, username, "Invalid username or password")
 		return
 	}
@@ -262,7 +262,7 @@ func (h *AuthHandlers) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
-// ---------- Auth status (public — UI reads this to render correct state) ----------
+// ---------- Auth status (public: UI reads this to render correct state) ----------
 
 func (h *AuthHandlers) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	authenticated := false
@@ -278,7 +278,7 @@ func (h *AuthHandlers) handleAuthStatus(w http.ResponseWriter, r *http.Request) 
 	// adminEquivalent covers session-authenticated callers PLUS local-bypass
 	// and mode=none callers. All three reach admin-gated UI endpoints via the
 	// middleware, so they must see the same view as authenticated users on
-	// /api/auth/status — otherwise the Security panel renders with stale
+	// /api/auth/status; otherwise the Security panel renders with stale
 	// lock-state and Save fails later (user sees "input editable" / "Save
 	// refused"). Username/lock-flags/effective values leak no more to a
 	// local-bypass peer than the admin-gated API-key endpoint already does.
@@ -326,10 +326,10 @@ func (h *AuthHandlers) isLocalBypassRequest(r *http.Request) bool {
 	return h.Store.IsLocalAddress(clientIP)
 }
 
-// ---------- API key — view + regenerate ----------
+// ---------- API key: view + regenerate ----------
 
 func (h *AuthHandlers) handleGetAPIKey(w http.ResponseWriter, r *http.Request) {
-	// AuthRequired endpoint — reaching here means caller is already an
+	// AuthRequired endpoint: reaching here means caller is already an
 	// authenticated admin (via session, Basic, API key, or local bypass).
 	key := h.Store.APIKey()
 	w.Header().Set("Content-Type", "application/json")
@@ -340,7 +340,7 @@ func (h *AuthHandlers) handleGetAPIKey(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandlers) handleRegenAPIKey(w http.ResponseWriter, r *http.Request) {
 	// Requires auth (any form: session, API key, local-bypass). Matches the
 	// Radarr/Sonarr convention. A local-bypass peer rotating the key is an
-	// annoyance (admin's scripts break) but not an escalation — they
+	// annoyance (admin's scripts break) but not an escalation: they
 	// already had admin-equivalent access, and rotation just swaps which
 	// key they hold. Adding extra password friction for a lateral move
 	// isn't worth it for most users.
@@ -381,7 +381,7 @@ func (h *AuthHandlers) handleChangePassword(w http.ResponseWriter, r *http.Reque
 	newSID, err := h.Store.CreateSession()
 	if err != nil {
 		log.Printf("change-password: create session after rotation: %v", err)
-		// Not fatal — user can log in again with the new password.
+		// Not fatal: user can log in again with the new password.
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"ok": true, "reauth_required": true})
 		return
@@ -469,7 +469,7 @@ func sanitizeNext(raw string) string {
 }
 
 // requireAuthForAPI writes a 401 JSON response when the middleware caught
-// a request we need to reject. Unused by package — exported utility in case
+// a request we need to reject. Unused by package: exported utility in case
 // individual handlers need it.
 func requireAuthForAPI(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")

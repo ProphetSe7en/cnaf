@@ -12,7 +12,7 @@ func TestSanitizeNext(t *testing.T) {
 		{"simple_path", "/dashboard", "/dashboard"},
 		{"path_with_query", "/dashboard?tab=events", "/dashboard?tab=events"},
 		{"deep_path", "/a/b/c?x=1&y=2", "/a/b/c?x=1&y=2"},
-		// Absolute / scheme-relative — reject
+		// Absolute / scheme-relative: reject
 		{"absolute_http", "http://evil.com/", ""},
 		{"absolute_https", "https://evil.com/", ""},
 		{"scheme_relative", "//evil.com/", ""},
@@ -29,12 +29,12 @@ func TestSanitizeNext(t *testing.T) {
 		{"tab_in_path", "/foo\tbar", ""},
 		{"nul_in_path", "/foo\x00bar", ""},
 		{"del_in_path", "/foo\x7fbar", ""},
-		// Unicode line separators — log poisoning vector
+		// Unicode line separators: log poisoning vector
 		{"lsep_2028", "/foo\u2028bar", ""},
 		{"psep_2029", "/foo\u2029bar", ""},
 		// @ in path is LEGAL (path segment), not a host marker
 		{"at_in_path", "/@user/repos", "/@user/repos"},
-		// Fragment — allowed
+		// Fragment: allowed
 		{"fragment", "/page#section", "/page#section"},
 	}
 	for _, c := range cases {

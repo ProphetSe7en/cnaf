@@ -57,7 +57,7 @@ func IsBlockedIP(ip net.IP) bool {
 }
 
 // IsLocalAddress returns true for addresses considered "local" for auth
-// bypass purposes ("Disabled for Local Addresses" mode — matches
+// bypass purposes ("Disabled for Local Addresses" mode: matches
 // Radarr/Sonarr semantics).
 //
 // This is deliberately slightly NARROWER than IsBlockedIP: it excludes
@@ -86,7 +86,7 @@ func IsLocalAddress(ip net.IP) bool {
 }
 
 var blockedCIDRs = mustParseCIDRs(
-	"0.0.0.0/8",       // "This host on this network" — some stacks route to loopback
+	"0.0.0.0/8",       // "This host on this network": some stacks route to loopback
 	"192.0.2.0/24",    // TEST-NET-1
 	"198.51.100.0/24", // TEST-NET-2
 	"203.0.113.0/24",  // TEST-NET-3
@@ -113,7 +113,7 @@ func mustParseCIDRs(cidrs ...string) []*net.IPNet {
 // direct peer is one of them, X-Forwarded-For is parsed right-to-left,
 // trusted-proxy entries are skipped, and the first non-trusted IP is
 // returned. This is the only safe way to honor XFF, because proxies APPEND
-// to the header — the rightmost entry added by OUR trusted proxy is
+// to the header: the rightmost entry added by OUR trusted proxy is
 // authoritative, while leftmost entries can be spoofed by the end client.
 //
 // If the direct peer is NOT a trusted proxy, XFF is ignored entirely and
@@ -150,7 +150,7 @@ func ParseClientIP(r *http.Request, trustedProxies []*net.IPNet) net.IP {
 		}
 		return ip
 	}
-	// All entries were trusted proxies — fall back to remote addr.
+	// All entries were trusted proxies: fall back to remote addr.
 	return remoteIP
 }
 
@@ -175,7 +175,7 @@ func containsIP(list []net.IP, ip net.IP) bool {
 // list. Used by ParseClientIP for trusted-proxy membership where a
 // single entry can be either a host IP (promoted to /32) or a CIDR
 // block (e.g. 172.19.0.0/24 matching every container on a Docker
-// bridge). Linear scan — proxy lists are typically <10 entries.
+// bridge). Linear scan: proxy lists are typically <10 entries.
 func containsIPNet(list []*net.IPNet, ip net.IP) bool {
 	for _, n := range list {
 		if n != nil && n.Contains(ip) {
@@ -189,7 +189,7 @@ func containsIPNet(list []*net.IPNet, ip net.IP) bool {
 // and/or CIDR ranges into a slice of *net.IPNet. Single IPs are promoted
 // to /32 (IPv4) or /128 (IPv6).
 //
-// Returns an error on any unparseable entry — config mistakes must be
+// Returns an error on any unparseable entry: config mistakes must be
 // loud, not silently leave the admin with a different trust set than
 // they thought they had.
 func ParseTrustedNetworks(csv string) ([]*net.IPNet, error) {
@@ -243,12 +243,12 @@ func ParseTrustedNetworks(csv string) ([]*net.IPNet, error) {
 // pass through as-is.
 //
 // CIDR support exists for reverse-proxy deployments where the proxy
-// runs on a Docker bridge with dynamic container IPs — e.g. setting
+// runs on a Docker bridge with dynamic container IPs: e.g. setting
 // TRUSTED_PROXIES=172.19.0.0/24 trusts any container on that bridge
 // without listing each one individually. The implicit /32-promotion
 // keeps the env-var backward-compatible with single-IP configs.
 //
-// Returns an error on any unparseable entry — misconfiguration should
+// Returns an error on any unparseable entry: misconfiguration should
 // be loud, not silently produce an empty list (which would disable
 // XFF parsing and break reverse-proxy deployments).
 func ParseTrustedProxies(csv string) ([]*net.IPNet, error) {
@@ -263,7 +263,7 @@ func ParseTrustedProxies(csv string) ([]*net.IPNet, error) {
 			continue
 		}
 		if ip := net.ParseIP(piece); ip != nil {
-			// Single IP — promote to /32 (v4) or /128 (v6).
+			// Single IP: promote to /32 (v4) or /128 (v6).
 			bits := 32
 			if ip.To4() == nil {
 				bits = 128
@@ -326,7 +326,7 @@ func NewSafeHTTPClient(timeout time.Duration, allowlist []net.IP) *http.Client {
 				}
 				return dialer.DialContext(ctx, network, addr)
 			}
-			// Hostname: resolve, then pick the first IP that passes — either
+			// Hostname: resolve, then pick the first IP that passes: either
 			// allowlisted or not in the block set. Dial that specific IP to
 			// prevent resolver-level TOCTOU.
 			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -364,7 +364,7 @@ func NewSafeHTTPClient(timeout time.Duration, allowlist []net.IP) *http.Client {
 // If the hostname resolves to a mix of allowed and blocked IPs, the URL
 // is rejected: we can't know which IP the runtime dialer will pick and
 // must fail closed. The one exception is when ANY resolved IP is in the
-// allowlist — then we trust the user's explicit intent.
+// allowlist; then we trust the user's explicit intent.
 func ValidateURL(rawURL string, allowlist []net.IP) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {

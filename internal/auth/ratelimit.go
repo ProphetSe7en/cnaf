@@ -11,7 +11,7 @@ import (
 	"cnaf/internal/netsec"
 )
 
-// ratelimit.go — in-memory per-IP token bucket for auth-hot endpoints
+// ratelimit.go: in-memory per-IP token bucket for auth-hot endpoints
 // (login, setup, password change, auth-mode transition). Stops brute-
 // force on credentials without an external Redis dependency.
 //
@@ -19,7 +19,7 @@ import (
 // /login or /api/auth/change-password from a single IP (or a small set
 // of rotating IPs). Token bucket caps the per-IP rate so a single
 // source can't try unbounded combinations. Doesn't address distributed
-// brute-force from a botnet — the homelab threat model assumes that's
+// brute-force from a botnet: the homelab threat model assumes that's
 // out of scope.
 //
 // Design choices:
@@ -27,7 +27,7 @@ import (
 //     differential rate-limit response timing.
 //   - In-memory, no persistence. Container restart resets buckets;
 //     attacker would have to wait between restarts to retry, so this
-//     isn't a vulnerability — restart is a costly action for them.
+//     isn't a vulnerability: restart is a costly action for them.
 //   - Trusted-proxy aware via X-Forwarded-For when configured. Falls
 //     back to RemoteAddr when no proxy configured.
 //   - Conservative defaults: 5 attempts per minute per IP. Failed
@@ -43,7 +43,7 @@ type rateLimitConfig struct {
 	window      time.Duration
 }
 
-// authRateLimit — 5 attempts per minute per IP. Generous enough for
+// authRateLimit: 5 attempts per minute per IP. Generous enough for
 // fat-finger password retries; tight enough that a brute-force script
 // can't try a wordlist in any practical time.
 var authRateLimit = rateLimitConfig{maxAttempts: 5, window: time.Minute}
@@ -51,7 +51,7 @@ var authRateLimit = rateLimitConfig{maxAttempts: 5, window: time.Minute}
 // rateLimiter is the in-memory state. attempts tracks each IP's recent
 // timestamps within the window; older entries are pruned on each
 // check. A background sweep goroutine drops stale buckets entirely so
-// the map doesn't grow unbounded under sustained scan traffic — see
+// the map doesn't grow unbounded under sustained scan traffic: see
 // startSweep() for the GC strategy.
 type rateLimiter struct {
 	mu       sync.Mutex
@@ -69,7 +69,7 @@ func newRateLimiter(cfg rateLimitConfig) *rateLimiter {
 }
 
 // sweepInterval determines how often the GC goroutine runs. Tied to
-// the configured window — sweeping more often than once per window
+// the configured window: sweeping more often than once per window
 // is wasteful (no entries can have aged out yet between sweeps).
 // Bounded below at 1 minute so a degenerate cfg.window (test-only)
 // doesn't spin a goroutine in a tight loop.
@@ -83,7 +83,7 @@ func (rl *rateLimiter) sweepInterval() time.Duration {
 // startSweep launches a background goroutine that periodically drops
 // IPs whose newest attempt is older than 10 windows. Bounds map growth
 // under one-shot scanner traffic where each IP connects once and never
-// returns. Goroutine has no shutdown hook — it runs for process
+// returns. Goroutine has no shutdown hook: it runs for process
 // lifetime, which is correct since the rateLimiter itself does too.
 func (rl *rateLimiter) startSweep() {
 	go func() {
@@ -91,7 +91,7 @@ func (rl *rateLimiter) startSweep() {
 		defer ticker.Stop()
 		for range ticker.C {
 			// Recover INSIDE the loop body so a single panic in
-			// rl.sweep() doesn't kill the goroutine permanently —
+			// rl.sweep() doesn't kill the goroutine permanently;
 			// otherwise GC stops and the map grows unbounded under
 			// scanner traffic for the rest of process lifetime.
 			func() {
@@ -107,7 +107,7 @@ func (rl *rateLimiter) startSweep() {
 }
 
 // sweep drops bucket entries for IPs whose newest entry is older than
-// 10 * window. Holds the lock for the full sweep — the lock window is
+// 10 * window. Holds the lock for the full sweep: the lock window is
 // short because the scan is over the map, not nested loops over per-IP
 // slices. For maps with millions of entries this could be an issue;
 // homelab-scale (thousands max) doesn't care.
@@ -130,7 +130,7 @@ func (rl *rateLimiter) sweep() {
 // allow checks whether the given IP can make another attempt right now.
 // Records the attempt internally on the way through, so callers don't
 // double-count. Returns (true, 0) when the attempt is permitted;
-// (false, retryAfter) when the bucket is full — retryAfter is how long
+// (false, retryAfter) when the bucket is full: retryAfter is how long
 // until the oldest in-window attempt expires.
 func (rl *rateLimiter) allow(ip string) (bool, time.Duration) {
 	rl.mu.Lock()
@@ -145,7 +145,7 @@ func (rl *rateLimiter) allow(ip string) (bool, time.Duration) {
 		}
 	}
 	if len(kept) >= rl.cfg.maxAttempts {
-		// Bucket full — oldest attempt sets the retry-after window.
+		// Bucket full: oldest attempt sets the retry-after window.
 		// Defensive against degenerate config (maxAttempts=0): when kept
 		// is empty, we'd panic on kept[0]. Return a sane retryAfter and
 		// don't crash the goroutine.
@@ -182,7 +182,7 @@ func AuthRateLimitMiddleware(store *Store) func(http.Handler) http.Handler {
 					secs = 1
 				}
 				w.Header().Set("Retry-After", itoa(secs))
-				http.Error(w, "rate limit exceeded — try again later", http.StatusTooManyRequests)
+				http.Error(w, "rate limit exceeded: try again later", http.StatusTooManyRequests)
 				return
 			}
 			next.ServeHTTP(w, r)

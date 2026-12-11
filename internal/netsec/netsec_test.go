@@ -10,7 +10,7 @@ import (
 )
 
 // hostNet promotes a literal IP string into a /32 (v4) or /128 (v6)
-// IPNet — the same shape ParseTrustedProxies produces for single-host
+// IPNet: the same shape ParseTrustedProxies produces for single-host
 // entries. Lets tests construct trusted-proxy slices without an
 // explicit promotion ceremony at every site.
 func hostNet(ipStr string) *net.IPNet {
@@ -105,7 +105,7 @@ func TestIsLocalAddress(t *testing.T) {
 		{"172.20.0.1", true},
 		{"169.254.1.1", true},
 		{"fd00::1", true},
-		// CGN explicitly NOT local (Tailscale etc.) — SSRF blocks but auth doesn't bypass
+		// CGN explicitly NOT local (Tailscale etc.): SSRF blocks but auth doesn't bypass
 		{"100.64.0.1", false},
 		// NAT64 not local either
 		{"64:ff9b::1", false},
@@ -167,7 +167,7 @@ func TestParseClientIP_SpoofedLeftmost(t *testing.T) {
 		t.Errorf("spoofed leftmost: got %s, want 8.8.8.8 (rightmost non-trusted)", ip)
 	}
 	if IsLocalAddress(ip) {
-		t.Error("spoofed leftmost: IsLocalAddress should be false — this is the attack")
+		t.Error("spoofed leftmost: IsLocalAddress should be false: this is the attack")
 	}
 }
 
@@ -185,7 +185,7 @@ func TestParseClientIP_ChainedProxies(t *testing.T) {
 }
 
 func TestParseClientIP_UntrustedSource(t *testing.T) {
-	// Direct client, not a trusted proxy — XFF must be ignored entirely.
+	// Direct client, not a trusted proxy: XFF must be ignored entirely.
 	r := httptest.NewRequest("GET", "/", nil)
 	r.RemoteAddr = "8.8.8.8:54321"
 	r.Header.Set("X-Forwarded-For", "1.1.1.1")
@@ -246,7 +246,7 @@ func TestParseTrustedProxies_CIDR(t *testing.T) {
 
 func TestParseTrustedProxies_MixedIPAndCIDR(t *testing.T) {
 	// Mixed list: literal IPs alongside CIDR ranges. Common real-world
-	// config — a fixed loopback proxy + a Docker bridge range.
+	// config: a fixed loopback proxy + a Docker bridge range.
 	got, err := ParseTrustedProxies("127.0.0.1, 172.19.0.0/24, 10.0.0.5")
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
@@ -263,7 +263,7 @@ func TestParseTrustedProxies_MixedIPAndCIDR(t *testing.T) {
 }
 
 func TestParseTrustedProxies_IPv6CIDR(t *testing.T) {
-	// IPv6 CIDR — symmetric coverage with IPv4. ULA range fd00::/8
+	// IPv6 CIDR: symmetric coverage with IPv4. ULA range fd00::/8
 	// is the IPv6 equivalent of RFC1918; /64 is the typical subnet
 	// size Docker assigns IPv6-enabled bridges.
 	got, err := ParseTrustedProxies("fd00::/64")
@@ -282,7 +282,7 @@ func TestParseTrustedProxies_IPv6CIDR(t *testing.T) {
 }
 
 func TestParseTrustedProxies_IPv6Literal(t *testing.T) {
-	// IPv6 literal — should promote to /128 (host route).
+	// IPv6 literal: should promote to /128 (host route).
 	got, err := ParseTrustedProxies("fe80::1")
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)

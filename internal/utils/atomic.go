@@ -22,7 +22,7 @@ import (
 // the last Rename wins deterministically (last-writer-wins, same as any
 // concurrent save semantics).
 //
-// Caller is responsible for any subsequent os.Chown — rename preserves the
+// Caller is responsible for any subsequent os.Chown: rename preserves the
 // inode's uid/gid from the tmp file, which is whatever umask gave us.
 func AtomicWriteFile(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)

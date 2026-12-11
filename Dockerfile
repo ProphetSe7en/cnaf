@@ -46,7 +46,7 @@ COPY --from=builder /out/cnaf-ui /app/cnaf-ui
 EXPOSE 6065
 
 # Healthcheck: verify docker.sock is reachable AND our event watcher is alive.
-# Master container being down is NOT a CNAF problem — CNAF should remain healthy
+# Master container being down is NOT a CNAF problem: CNAF should remain healthy
 # while waiting for master to come back. We only check things CNAF itself controls.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
     CMD pgrep -f "docker events" >/dev/null 2>&1 \
