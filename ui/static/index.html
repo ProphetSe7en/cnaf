@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CNAF</title>
+<link rel="icon" type="image/png" href="/icon.png">
 <link rel="stylesheet" href="/css/tokens.css">
 <link rel="stylesheet" href="/css/app.css">
 <script src="/js/app.js" defer></script>
@@ -12,8 +13,12 @@
 <div class="app">
   <aside class="sidebar" aria-label="Main navigation">
     <div class="sidebar-brand">
-      <svg class="sidebar-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4"/><path d="M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2"/></svg>
-      <span class="sidebar-name">CNAF</span>
+      <img class="sidebar-logo" src="/icon.png" alt="">
+      <div class="sidebar-brand-text">
+        <span class="sidebar-name">CNAF</span>
+        <!-- Small on purpose: visible on every page, never in the way. Leads to the card at the top of About. -->
+        <a class="sidebar-support" href="#settings/about" title="Support the project"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>Support project</a>
+      </div>
       <span class="sidebar-version" id="version"></span>
     </div>
     <div class="sidebar-strip"></div>
@@ -37,11 +42,6 @@
     </nav>
     <div class="sidebar-foot">
       <div class="sidebar-live" id="live-status"><span class="dot" id="live-dot"></span><span id="live-text">Connecting</span></div>
-      <!-- Support: muted on purpose; leads to the card at the top of About. -->
-      <a class="sidebar-nav-item sidebar-support" href="#settings/about">
-        <span class="sidebar-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>
-        <span>Support</span>
-      </a>
       <button type="button" class="sidebar-nav-item" id="logout" hidden>
         <span class="sidebar-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></span>
         <span>Log out</span>

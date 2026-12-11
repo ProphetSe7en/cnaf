@@ -734,6 +734,9 @@ var publicExact = map[string]struct{}{
 	"/setup":            {},
 	"/api/auth/status":  {},
 	"/api/health":       {},
+	// CONTAINER-LOCAL: the app icon, so the login and setup pages show it
+	// as the browser tab icon too.
+	"/icon.png": {},
 }
 
 // publicPrefixes are sub-tree prefixes treated as public. Must include the
