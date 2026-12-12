@@ -27,6 +27,7 @@ All dependent containers processed.
 - **Leaves working containers alone.** A dependent that already runs in the master's current network, for example because Unraid recreated it itself, is skipped.
 - **Never loses a container.** The old container is kept until the new one exists, and put back if the recreate fails.
 - **Keeps running and stopped as they were.** A stopped dependent stays stopped, unless you ask CNAF to start it.
+- **Several masters.** One CNAF can watch more than one master, for example two VPN containers. Give the names comma-separated.
 - **Repairs at startup.** Dependents that lost their network while CNAF was not running are fixed when it starts.
 - **Docker compose dependents.** Optional: containers created by docker compose are recreated with docker compose.
 - **Keeps your template intact.** Healthchecks, Unraid WebUI labels and passed-through devices (GPU, USB, DVB) carry over to the new container.
@@ -89,14 +90,14 @@ Installing CNAF fresh from **Apps** sets all of these for you.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MASTER_CONTAINER` | `GluetunVPN` | Name of the master container. Case-sensitive. |
+| `MASTER_CONTAINER` | `GluetunVPN` | Name of the master container. Case-sensitive. For several masters, separate the names with commas, for example `GluetunVPN,GluetunVPN-slskd`. |
 | `MASTER_HEALTH_TIMEOUT` | `300` | When the master has a healthcheck, CNAF waits until it reports healthy, for at most this many seconds. If it is still not healthy by then, CNAF goes ahead anyway. |
 | `RESTART_WAIT_TIME` | `15` | Seconds to wait after the master starts. Only used when the master has no healthcheck. |
 | `RESTART_STOPPED_DEPENDENTS` | `false` | Set to `true` to also start dependents that were stopped when the master restarted. Only happens when the master restarts; CNAF never restarts a container that stops on its own. |
 | `FIX_STALE_ON_START` | `true` | When CNAF starts, repair dependents that lost their network while it was not running. Set to `false` to only list them in the log. |
 | `RECREATE_COMPOSE_DEPENDENTS` | `false` | Set to `true` to recreate docker compose dependents with docker compose. See [Docker compose dependents](#docker-compose-dependents). |
 | `SKIP_COMPOSE_DEPENDENTS` | `true` | With `RECREATE_COMPOSE_DEPENDENTS=false`, leave docker compose dependents alone and log which project to bring up. Set to `false` only if your Unraid templates for those containers are accurate. |
-| `MAX_RETRIES` | `10` | How many times CNAF looks for the master at startup before it gives up. |
+| `MAX_RETRIES` | `10` | How many times CNAF looks for the masters at startup. After that it goes on with the ones it found, and stops only if it found none. |
 | `RETRY_DELAY` | `10` | Seconds between those attempts. |
 | `MAX_LOG_LINES` | `1000` | Lines kept in the log file. Older lines are removed. |
 
@@ -144,6 +145,7 @@ For a compose dependent, CNAF runs `docker compose up -d --no-deps --force-recre
 - `MASTER_CONTAINER` must match the container name exactly, including upper and lower case.
 - Check that the master runs: `docker ps | grep <name>`.
 - If the master starts slowly at boot, raise `MAX_RETRIES` or `RETRY_DELAY`.
+- With several masters, CNAF starts with the ones it finds and handles the others when they start.
 
 **"No template found"**
 - On Unraid, check that the templates folder is mounted at `/templates`.
@@ -156,7 +158,6 @@ For a compose dependent, CNAF runs `docker compose up -d --no-deps --force-recre
 ## Limitations
 
 - Containers are recreated from Unraid templates. Outside Unraid, only docker compose dependents can be recreated; others are left alone.
-- One master container per CNAF. Run a second CNAF for a second master.
 
 ## About this fork
 

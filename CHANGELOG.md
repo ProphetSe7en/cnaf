@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## v1.5.0
+
+### Added
+
+- **Several masters in one CNAF.** `MASTER_CONTAINER` now takes a
+  comma-separated list, for example `GluetunVPN,GluetunVPN-slskd`. Each
+  master's containers are handled on their own when that master restarts,
+  so a second VPN no longer needs a second CNAF. A single name works
+  exactly as before.
+
+### Fixed
+
+- **Containers on another VPN are no longer picked up by mistake.** With
+  `MASTER_CONTAINER=GluetunVPN`, a container whose template said
+  `container:GluetunVPN-slskd` was taken for one of GluetunVPN's at startup,
+  recreated, and then reported as failed. Names are now matched whole.
+  Reported in #8 by @madd0gggy.
+- **A `MAX_RETRIES` that is not a number no longer makes CNAF wait forever.**
+  It falls back to the default, 10, like the other number settings.
+
 ## v1.4.1
 
 Security maintenance. No change in behaviour.
