@@ -407,6 +407,72 @@ get_dependent_containers() {
     echo "${dependents[@]}"
 }
 
+# start_was_blocked reports whether the last attempt to start a container
+# failed because its master was not running. Something did try to start it, so
+# it is meant to run. Docker clears the error on the next successful start.
+start_was_blocked() {
+    local status error
+    read -r status error < <(docker inspect "$1" \
+        --format '{{.State.Status}} {{.State.Error}}' 2>/dev/null)
+    case "${status}" in created|exited) ;; *) return 1 ;; esac
+    [[ "${error}" == *"cannot join network"*"non running container"* ]]
+}
+
+# get_unjoined_dependents lists containers that point at the master's new id
+# but are not in its network. Unraid rebuilds the dependents itself when it
+# updates the master. If the master was not running at that moment they are
+# created on the right id and never started, and if the master started once
+# more afterwards they run in a network that is gone. Looking only for the
+# old id misses both.
+get_unjoined_dependents() {
+    local master_id=$1 container status
+    local unjoined=()
+    for container in $(get_dependent_containers "${master_id}"); do
+        joined_current_namespace "${container}" "${master_id}" && continue
+        status=$(docker inspect "${container}" --format '{{.State.Status}}' 2>/dev/null)
+        case "${status}" in
+            running) ;;
+            created|exited)
+                if [ "${RESTART_STOPPED_DEPENDENTS}" != "true" ] && ! start_was_blocked "${container}"; then
+                    # To stderr: stdout is the returned list.
+                    log_message "  ${container} is ${status} on the current ${MASTER_CONTAINER}, left stopped (RESTART_STOPPED_DEPENDENTS=false)" >&2
+                    continue
+                fi
+                ;;
+            *) continue ;;
+        esac
+        unjoined+=("${container}")
+    done
+    echo "${unjoined[@]}"
+}
+
+# start_on_current_master starts a stopped dependent that already points at
+# the master's current id. Docker joins the network at start, so there is
+# nothing to recreate. Returns 1 when it does not apply or did not work.
+start_on_current_master() {
+    local container=$1 master_id=$2 status mode output
+    read -r status mode < <(docker inspect "${container}" \
+        --format '{{.State.Status}} {{.HostConfig.NetworkMode}}' 2>/dev/null)
+    case "${status}" in created|exited) ;; *) return 1 ;; esac
+    [[ "${mode}" == "container:${master_id}"* ]] || return 1
+    if start_was_blocked "${container}"; then
+        log_message "${container} could not start earlier because ${MASTER_CONTAINER} was not running, starting it now"
+    elif [ "${RESTART_STOPPED_DEPENDENTS}" = "true" ]; then
+        log_message "${container} was ${status} on the current ${MASTER_CONTAINER}, starting it (RESTART_STOPPED_DEPENDENTS=true)"
+    else
+        return 1
+    fi
+    if ! output=$(docker start "${container}" 2>&1); then
+        log_message "  docker start ${container} failed: ${output}"
+        return 1
+    fi
+    if ! joined_current_namespace "${container}" "${master_id}"; then
+        log_message "  ${container} did not stay running"
+        return 1
+    fi
+    log_message "✓ ${container} started on the current ${MASTER_CONTAINER}"
+}
+
 # xml_get: extract text content from a template using xpath, with double
 # entity decoding to match how Unraid Apply handles its templates.
 # Unraid templates routinely contain double-encoded entities like "&amp;gt;"
@@ -626,7 +692,8 @@ process_dependent() {
     if [ "${RECREATE_COMPOSE_DEPENDENTS}" = "true" ] && is_compose_container ${CONTAINER}; then
         local compose_was_running=false
         CONTAINER_STATE=$(docker inspect ${CONTAINER} --format "{{.State.Status}}" 2>/dev/null)
-        if [ "$CONTAINER_STATE" == "running" ] || [ "$RESTART_STOPPED_DEPENDENTS" = "true" ]; then
+        if [ "$CONTAINER_STATE" == "running" ] || [ "$RESTART_STOPPED_DEPENDENTS" = "true" ] \
+            || start_was_blocked ${CONTAINER}; then
             compose_was_running=true
         fi
         recreate_compose_dependent ${CONTAINER} ${NEW_MASTER_ID} ${compose_was_running}
@@ -642,6 +709,10 @@ process_dependent() {
         log_message "  CNAF cannot recreate compose containers. Run 'docker compose up -d' for that project, or set network_mode: service:${MASTER_CONTAINER} with depends_on so compose reattaches it itself."
         return 0
     fi
+
+    # Already on the right id, only not running: start it. Needs no template.
+    # If that fails, go on and recreate it.
+    start_on_current_master "${CONTAINER}" "${NEW_MASTER_ID}" && return 0
 
     # Never remove what cannot be recreated, part two. Recreation reads the
     # container's Unraid template, and the check used to come after the
@@ -665,6 +736,9 @@ process_dependent() {
         # healthcheck loop.
         WAS_RUNNING=true
         log_message "${CONTAINER} was ${CONTAINER_STATE}, will start after rebuild (RESTART_STOPPED_DEPENDENTS=true)"
+    elif start_was_blocked "${CONTAINER}"; then
+        WAS_RUNNING=true
+        log_message "${CONTAINER} could not start earlier because ${MASTER_CONTAINER} was not running, will start after rebuild"
     else
         log_message "${CONTAINER} was ${CONTAINER_STATE}, will remain stopped after rebuild"
     fi
@@ -853,6 +927,13 @@ startup_check() {
     # cut off from its new namespace. They are on our master's id, so they
     # are ours to fix.
     for CONTAINER in ${INITIAL_DEPENDENTS}; do
+        # Could not start because the master was not running. If it still is
+        # not, its next start brings CNAF back here.
+        if start_was_blocked "${CONTAINER}"; then
+            [ "$(docker inspect "${MASTER_CONTAINER}" --format '{{.State.Status}}' 2>/dev/null)" = "running" ] \
+                && STARTUP_STALE="${STARTUP_STALE} ${CONTAINER}"
+            continue
+        fi
         [ "$(docker inspect ${CONTAINER} --format '{{.State.Status}}' 2>/dev/null)" = "running" ] || continue
         joined_current_namespace ${CONTAINER} ${CURRENT_MASTER_ID} && continue
         log_message "  ${CONTAINER} was started before ${MASTER_CONTAINER}'s current start, so it is not in its network"
@@ -891,7 +972,7 @@ queue_master() {
 handle_master_start() {
     MASTER_CONTAINER=$1
     local CURRENT_MASTER_ID=${MASTER_ID[$1]} NEW_MASTER_ID PASS_START FOLDED name
-    local BROKEN_CONTAINERS STALE_CONTAINERS CONTAINER
+    local BROKEN_CONTAINERS STALE_CONTAINERS UNJOINED_CONTAINERS CONTAINER
 
     log_message "${MASTER_CONTAINER} started"
 
@@ -947,8 +1028,18 @@ handle_master_start() {
         BROKEN_CONTAINERS=$(printf '%s\n' ${BROKEN_CONTAINERS} ${STALE_CONTAINERS} | sort -u | tr '\n' ' ')
     fi
 
+    # With a new id, the dependents something else already rebuilt on it. With
+    # the same id they are all in the list above.
+    if [ "${NEW_MASTER_ID}" != "${CURRENT_MASTER_ID}" ]; then
+        UNJOINED_CONTAINERS=$(get_unjoined_dependents ${NEW_MASTER_ID})
+        if [ -n "${UNJOINED_CONTAINERS}" ]; then
+            log_message "On the current ${MASTER_CONTAINER} but not in its network: ${UNJOINED_CONTAINERS}"
+            BROKEN_CONTAINERS=$(printf '%s\n' ${BROKEN_CONTAINERS} ${UNJOINED_CONTAINERS} | sort -u | tr '\n' ' ')
+        fi
+    fi
+
     if [ -z "$BROKEN_CONTAINERS" ]; then
-        log_message "No broken containers found. All dependent containers may have auto-reconnected."
+        log_message "No containers to fix."
     else
         log_message "Found broken containers: ${BROKEN_CONTAINERS}"
 
