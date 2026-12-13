@@ -374,7 +374,7 @@ function passRows(p) {
       }
       if (d.kind === 'compose') r.compose = true;
       if (e.step === 'skip') { r.state = e.state === 'warn' ? 'warn' : 'skip'; r.note = `Skipped: ${d.reason || ''}`; }
-      else if (e.step === 'recreate' && e.state === 'ok') { r.state = 'ok'; r.note = d.kind === 'compose' ? 'Recreated with docker compose' : (d.running === 'false' ? 'Recreated, left stopped as it was' : 'Recreated'); }
+      else if (e.step === 'recreate' && e.state === 'ok') { r.state = 'ok'; r.note = d.kind === 'compose' ? 'Recreated with docker compose' : d.how === 'started' ? 'Started, already on the current master' : (d.running === 'false' ? 'Recreated, left stopped as it was' : 'Recreated'); }
       else if (e.step === 'recreate' && e.state === 'error') { r.state = 'error'; r.note = capital(d.reason || 'failed'); }
       else if (e.step === 'rollback') r.stages.rollback = e.state;
       else if (STAGES.includes(e.step) && !r.compose) r.stages[e.step] = e.state === 'start' ? 'busy' : e.state;
