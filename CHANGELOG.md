@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## v1.5.1
+
+### Fixed
+
+- **Containers no longer stay stopped when the master was updated while it
+  was off.** Unraid then rebuilds the dependents before the master runs, so
+  they cannot start. CNAF used to log "No broken containers found" and leave
+  them stopped. It now starts them once the master is up, whatever
+  `RESTART_STOPPED_DEPENDENTS` is set to.
+- **Stopped containers that Unraid already rebuilt are no longer missed.**
+  With `RESTART_STOPPED_DEPENDENTS=true`, CNAF now starts these too. With
+  `false` they stay stopped, and the log names them.
+- **A container no longer ends up without network when the master restarts
+  twice during an update.** If Unraid rebuilt the container between the two
+  restarts, CNAF did not check it. It now does, and recreates it.
+
 ## v1.5.0
 
 ### Added
