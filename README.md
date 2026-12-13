@@ -121,7 +121,7 @@ The container has a healthcheck that checks that CNAF can reach Docker and is wa
    - creates the new container from its Unraid template;
    - checks that the new container is running and attached to the master;
    - removes the old one, or puts it back if the recreate failed.
-5. A dependent that was stopped before is stopped again afterwards.
+5. A dependent that was stopped before is stopped again afterwards. One that could not start because the master was off is started.
 
 A container without an Unraid template is left alone, and the log says it needs to be recreated by hand.
 
