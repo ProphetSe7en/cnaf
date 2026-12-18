@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}"
 
 # Pinned Alpine for reproducibility + predictable security upgrade cadence.
 # Bump deliberately when upstream Alpine ships a patch we want.
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG VERSION=dev
 
