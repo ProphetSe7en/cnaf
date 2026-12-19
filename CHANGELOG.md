@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## v1.5.2
+
+Security maintenance. No change in how CNAF handles your containers.
+
+### Security
+
+- **The image is now built on Alpine 3.25.** This picks up the fix for a
+  high-severity BusyBox vulnerability (CVE-2026-124747) that scanners report
+  in v1.5.1 and earlier.
+
+### Fixed
+
+- **The Unraid template keeps a custom master name.** The Master Container
+  Name field was a dropdown with `vpn-gateway` as its only choice, so a name
+  you typed yourself, or several names separated by commas, was replaced by
+  `vpn-gateway` when you clicked Apply. It is now a plain text field. An
+  existing install keeps the old field: open the container, click Edit next
+  to Master Container Name, empty Default Value, save, then type your master
+  name or names and click Apply.
+
 ## v1.5.1
 
 ### Fixed
