@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CNAF</title>
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/app.css">
+<script src="/js/app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" aria-label="Main navigation">
+    <div class="sidebar-brand">
+      <img class="sidebar-logo" src="/icon.png" alt="">
+      <div class="sidebar-brand-text">
+        <span class="sidebar-name">CNAF</span>
+        <!-- Small on purpose: visible on every page, never in the way. Leads to the card at the top of About. -->
+        <a class="sidebar-support" href="#settings/about" title="Support the project"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>Support project</a>
+      </div>
+      <span class="sidebar-version" id="version"></span>
+    </div>
+    <div class="sidebar-strip"></div>
+    <nav class="sidebar-nav">
+      <a class="sidebar-nav-item" href="#overview" data-nav="overview">
+        <span class="sidebar-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span>
+        <span>Overview</span>
+      </a>
+      <a class="sidebar-nav-item" href="#activity" data-nav="activity">
+        <span class="sidebar-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+        <span>Activity</span>
+      </a>
+      <a class="sidebar-nav-item" href="#log" data-nav="log">
+        <span class="sidebar-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></svg></span>
+        <span>Log</span>
+      </a>
+      <a class="sidebar-nav-item" href="#settings" data-nav="settings">
+        <span class="sidebar-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+        <span>Settings</span>
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="sidebar-live" id="live-status"><span class="dot" id="live-dot"></span><span id="live-text">Connecting</span></div>
+      <button type="button" class="sidebar-nav-item" id="logout" hidden>
+        <span class="sidebar-nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></span>
+        <span>Log out</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="banner"></div>
+
+    <!-- Overview -->
+    <section data-page="overview" hidden>
+      <h1 class="page-title">Overview</h1>
+      <p class="page-sub">Each master and the containers that use its network. Select a box for details.</p>
+      <div class="summary" id="ov-summary"></div>
+      <div id="ov-masters"></div>
+    </section>
+
+    <!-- Activity -->
+    <section data-page="activity" hidden>
+      <h1 class="page-title">Activity</h1>
+      <p class="page-sub">What CNAF did, step by step. Updates live.</p>
+      <div class="card card-pad idle-line" id="act-idle"></div>
+      <div id="act-passes"></div>
+    </section>
+
+    <!-- Log -->
+    <section data-page="log" hidden>
+      <h1 class="page-title">Log</h1>
+      <div class="log-tools">
+        <input type="search" id="log-filter" placeholder="Filter lines" aria-label="Filter log lines">
+        <label class="toggle"><input type="checkbox" id="log-follow" checked> Follow new lines</label>
+        <span class="log-paused" id="log-paused" hidden>Paused while you scroll up</span>
+        <button type="button" class="btn btn-sm" id="log-download">Download</button>
+      </div>
+      <div class="log-view" id="log-view" tabindex="0" aria-label="CNAF log"></div>
+    </section>
+
+    <!-- Settings -->
+    <section data-page="settings" hidden>
+      <h1 class="page-title">Settings</h1>
+      <p class="page-sub">A setting given as a container variable is used as it is and can only be changed in the template.</p>
+      <div class="settings-layout">
+        <nav class="settings-sidebar" aria-label="Settings sections">
+          <button type="button" class="settings-tab" data-tab="engine">Engine</button>
+          <button type="button" class="settings-tab" data-tab="security">Security</button>
+          <button type="button" class="settings-tab" data-tab="about">About</button>
+        </nav>
+        <div class="settings-panel">
+          <div data-tabpanel="engine" hidden>
+            <form class="card" id="engine-form" novalidate>
+              <div id="engine-fields"></div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save</button>
+                <span class="form-msg" id="engine-msg" role="status"></span>
+              </div>
+            </form>
+          </div>
+
+          <div data-tabpanel="security" hidden>
+            <form class="card" id="security-form" novalidate>
+              <div class="field">
+                <div><label class="field-label" for="sec-mode">Login</label><div class="field-help">How the web UI asks for your password.</div></div>
+                <div><select id="sec-mode">
+                  <option value="forms">Login page (recommended)</option>
+                  <option value="basic">Browser login prompt</option>
+                  <option value="none">No login</option>
+                </select></div>
+              </div>
+              <div class="field">
+                <div><label class="field-label" for="sec-required">Login required</label><div class="field-help">Whether devices on your own network must log in too.</div></div>
+                <div><select id="sec-required">
+                  <option value="enabled">For everyone</option>
+                  <option value="disabled_for_local_addresses">Not for local addresses</option>
+                </select></div>
+              </div>
+              <div class="field">
+                <div><label class="field-label" for="sec-networks">Trusted Networks</label><div class="field-help">Which addresses count as local, comma separated, for example 192.168.1.0/24. Empty means the usual private ranges.</div></div>
+                <div><input type="text" id="sec-networks" autocomplete="off" spellcheck="false"><div class="field-lock" id="sec-networks-lock" hidden>Set by the TRUSTED_NETWORKS container variable.</div></div>
+              </div>
+              <div class="field">
+                <div><label class="field-label" for="sec-proxies">Trusted Proxies</label><div class="field-help">Your reverse proxy (SWAG, NPM, Traefik), if CNAF is behind one. Without it, everything through the proxy looks local.</div></div>
+                <div><input type="text" id="sec-proxies" autocomplete="off" spellcheck="false"><div class="field-lock" id="sec-proxies-lock" hidden>Set by the TRUSTED_PROXIES container variable.</div></div>
+              </div>
+              <div class="field">
+                <div><label class="field-label" for="sec-ttl">Stay logged in</label><div class="field-help">Days before you have to log in again.</div></div>
+                <div><input type="number" id="sec-ttl" min="1" max="365"></div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save</button>
+                <span class="form-msg" id="security-msg" role="status"></span>
+              </div>
+            </form>
+
+            <form class="card" id="password-form" novalidate>
+              <div class="card-head"><span class="card-title">Change password</span></div>
+              <div class="field">
+                <label class="field-label" for="pw-current">Current password</label>
+                <div><input type="password" id="pw-current" autocomplete="current-password"></div>
+              </div>
+              <div class="field">
+                <div><label class="field-label" for="pw-new">New password</label><div class="field-help">At least 10 characters with two of: upper case, lower case, digit, symbol. Or 16 characters of any kind.</div></div>
+                <div><input type="password" id="pw-new" autocomplete="new-password"></div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="pw-confirm">New password again</label>
+                <div><input type="password" id="pw-confirm" autocomplete="new-password"></div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn">Change password</button>
+                <span class="form-msg" id="password-msg" role="status"></span>
+              </div>
+            </form>
+
+            <div class="card">
+              <div class="card-head"><span class="card-title">API key</span></div>
+              <div class="card-pad">
+                <p class="field-help">For scripts that read CNAF's API. Send it in the X-Api-Key header.</p>
+                <div class="log-tools">
+                  <input type="text" id="api-key" class="mono" readonly value="••••••••••••••••" aria-label="API key">
+                  <button type="button" class="btn btn-sm" id="api-key-show">Show</button>
+                  <button type="button" class="btn btn-sm btn-danger" id="api-key-regen">New key</button>
+                </div>
+                <span class="form-msg" id="api-key-msg" role="status"></span>
+              </div>
+            </div>
+          </div>
+
+          <div data-tabpanel="about" hidden>
+            <div class="card card-pad">
+              <div class="about-support-title">Support CNAF</div>
+              <div class="about-support-text">CNAF is free and open source. If you like it and want to support the development of this fork, you can do so once or monthly.</div>
+              <div class="about-support-links">
+                <a class="btn btn-sm" href="https://github.com/sponsors/ProphetSe7en" target="_blank" rel="noopener">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+                  GitHub Sponsors
+                </a>
+                <a class="btn btn-sm" href="https://ko-fi.com/prophetse7en" target="_blank" rel="noopener">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>
+                  Ko-fi
+                </a>
+              </div>
+              <div class="about-support-note">Ko-fi works without a GitHub account: card, Apple Pay or Google Pay.</div>
+            </div>
+            <div class="card card-pad">
+              <div class="about-support-title">ContainerNetwork AutoFix <span class="muted" id="about-version"></span></div>
+              <div class="about-support-text">When a VPN or other master container restarts, the containers that share its network lose their connection. CNAF recreates them so they join the master's new network.</div>
+              <div class="about-links">
+                <a href="https://github.com/ProphetSe7en/containernetwork-autofix" target="_blank" rel="noopener">GitHub</a>
+                <a href="https://github.com/ProphetSe7en/containernetwork-autofix/issues" target="_blank" rel="noopener">Report an issue</a>
+                <a href="https://github.com/ProphetSe7en/containernetwork-autofix/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+              </div>
+            </div>
+            <div class="card card-pad">
+              <div class="about-support-title">Credits</div>
+              <div class="about-support-text">CNAF is a fork of <a href="https://github.com/buxxdev/containernetwork-autofix" target="_blank" rel="noopener">containernetwork-autofix by buxxdev</a>.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="confirm-modal" hidden>
+  <form class="modal" id="confirm-form" role="dialog" aria-modal="true" aria-labelledby="confirm-title" novalidate>
+    <h2 id="confirm-title">Confirm with your password</h2>
+    <p id="confirm-text">This change affects who can open CNAF.</p>
+    <input type="password" id="confirm-password" autocomplete="current-password" aria-label="Current password">
+    <div class="modal-actions">
+      <button type="button" class="btn" id="confirm-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary">Confirm</button>
+    </div>
+  </form>
+</div>
+</body>
+</html>

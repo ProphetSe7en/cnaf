@@ -4,7 +4,7 @@
 # Reproduces the bug class without spinning up Docker:
 #   Given a template field <Network>none</Network> AND an ExtraParams
 #   entry that already specifies --net=container:X, the recreate step
-#   must NOT emit `--net='none'` from the template field — that would
+#   must NOT emit `--net='none'` from the template field: that would
 #   produce a duplicate --net flag which Docker 24+ rejects with exit
 #   code 125 even though the container is created in a broken state.
 #
@@ -21,7 +21,7 @@ PASS=0
 FAIL=0
 
 # Inline copy of the network-emit logic from entrypoint.sh. Keep these
-# in lockstep — if the regex changes there, mirror it here.
+# in lockstep: if the regex changes there, mirror it here.
 emit_net_flag() {
     local NETWORK="$1"
     local EXTRA_PARAMS="$2"
@@ -71,12 +71,12 @@ result=$(emit_net_flag "none" "--net=container:vpn-gateway")
 assert "ExtraParams starts with --net → suppress" "$result" ""
 
 echo
-echo "Test: false-positive guard — --net-alias must not match"
+echo "Test: false-positive guard: --net-alias must not match"
 result=$(emit_net_flag "bridge" "--net-alias=myalias")
 assert "ExtraParams has --net-alias (not --net) → still emit Network" "$result" "--net='bridge'"
 
 echo
-echo "Test: false-positive guard — random text containing 'net='"
+echo "Test: false-positive guard: random text containing 'net='"
 result=$(emit_net_flag "bridge" "-e MYVAR=net=foo")
 assert "ExtraParams has 'net=' inside an env var → still emit Network" "$result" "--net='bridge'"
 
